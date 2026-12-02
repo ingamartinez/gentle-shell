@@ -8,7 +8,14 @@ cd "$(dirname "$0")/.."
 git fetch -q upstream --tags
 tag="${1:-$(git tag -l 'v*' --sort=-v:refname | head -1)}"
 if git merge-base --is-ancestor "$tag" HEAD; then
-	echo "autonomo ya incluye $tag; nada que hacer."
+	# Up to date, but make sure the package-local binary for this version exists
+	# (a missing one makes Pi warn "package-local-binary-missing" every session).
+	version="$(node -p "require('./package.json').version")"
+	if [ ! -x ".gentle-ai/v$version/gentle-ai" ]; then
+		echo "Falta el binario gentle-ai v$version; instalándolo…"
+		node scripts/install-gentle-ai.mjs
+	fi
+	echo "autonomo ya incluye $tag; nada más que hacer."
 	exit 0
 fi
 
