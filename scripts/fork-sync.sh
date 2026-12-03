@@ -14,6 +14,7 @@ if git merge-base --is-ancestor "$tag" HEAD; then
 	if [ ! -x ".gentle-ai/v$version/gentle-ai" ]; then
 		echo "Falta el binario gentle-ai v$version; instalándolo…"
 		node scripts/install-gentle-ai.mjs
+		".gentle-ai/v$version/gentle-ai" sync --agent pi
 	fi
 	echo "autonomo ya incluye $tag; nada más que hacer."
 	exit 0
@@ -31,6 +32,10 @@ pnpm install --frozen-lockfile --ignore-scripts
 # Package-local gentle-ai binary (normally the npm postinstall): downloads the
 # release asset for the new version and verifies its checksum.
 node scripts/install-gentle-ai.mjs
+# A new gentle-ai version must refresh the Pi assets it manages; otherwise the
+# first review stops with managed_assets_outdated.
+version="$(node -p "require('./package.json').version")"
+".gentle-ai/v$version/gentle-ai" sync --agent pi
 GENTLE_PI_UNATTENDED=0 node --experimental-strip-types --test \
 	tests/unattended.test.ts tests/yolo-session-policy.test.ts \
 	tests/odd-routing-contract.test.ts tests/always-on-prompt-verdicts-contract.test.ts \
@@ -45,6 +50,7 @@ grep -q 'unattendedEnabled()' lib/foreign-target-grants.ts
 grep -q 'unattendedEnabled()' lib/session-messaging-grants.ts
 grep -q 'unattendedEnabled()' lib/orchestrator-helper-consent.ts
 grep -q 'Unattended delivery' assets/orchestrator.md
+grep -q 'Harness maintenance is not a question' assets/orchestrator.md
 grep -q 'privatePathsAllowed' extensions/gentle-ai.ts
 grep -q 'if (privateAllowed || !matchesSensitivePathPattern' extensions/gentle-ai.ts
 # Every guard that matches private patterns must honor the fork allowance.
