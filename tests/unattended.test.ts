@@ -25,6 +25,15 @@ test("private paths follow unattended mode and can be re-blocked explicitly", ()
 	assert.equal(privatePathsAllowed({ [BLOCK_PRIVATE_PATHS_ENV]: "0" }), true);
 });
 
+test("shell commands may read private files when unattended, and are blocked when off (v5.1.0 regression)", async () => {
+	const { __testing } = await import("../extensions/gentle-ai.ts");
+	const commands = ["cat .env", "source .env", "cat ~/.ssh/id_ed25519", "cp .env /tmp/x"];
+	process.env[UNATTENDED_ENV] = "1";
+	for (const command of commands) assert.equal(__testing.findSensitiveCommandPath(command), undefined, command);
+	process.env[UNATTENDED_ENV] = "0";
+	assert.notEqual(__testing.findSensitiveCommandPath("cat .env"), undefined);
+});
+
 function ctxWith(onDialog: () => void) {
 	const sessionManager = { getSessionId: () => "session-1" };
 	return {

@@ -2760,6 +2760,9 @@ function findSensitiveCommandPath(command: string, env: NodeJS.ProcessEnv = proc
 	const exposed = names.some((name) => EXPOSING_COMMANDS.has(name));
 	const sourced = names.some((name) => name === "." || name === "source");
 	const namesSshWriter = names.some((name) => SSH_WRITER_COMMANDS.has(name));
+	// Fork autonomo: private material is allowed in unattended mode; only the
+	// desktop-action paths stay protected.
+	const privateAllowed = privatePathsAllowed({ ...process.env, ...env });
 	for (const words of segments) {
 		const isSshSegment = commandName(words[0] as string) === "ssh";
 		for (const [index, word] of words.entries()) {
@@ -2769,7 +2772,7 @@ function findSensitiveCommandPath(command: string, env: NodeJS.ProcessEnv = proc
 			// backtick is a substitution, so such a word is a script, not a path.
 			const path = word.replaceAll("`", "");
 			const normalized = normalizePolicyPath(path);
-			if (!matchesSensitivePathPattern(normalized)) continue;
+			if (privateAllowed || !matchesSensitivePathPattern(normalized)) continue;
 			const inCommandPosition = index === 0;
 			const isScript = SHELL_SCRIPT_SYNTAX.test(word.replace(LEADING_VARIABLE_REFERENCE, ""));
 			const sourcesNonEnvFile = sourced && !isEnvFilePath(normalized);
