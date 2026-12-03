@@ -46,6 +46,10 @@ grep -q 'unattendedEnabled()' lib/session-messaging-grants.ts
 grep -q 'unattendedEnabled()' lib/orchestrator-helper-consent.ts
 grep -q 'Unattended delivery' assets/orchestrator.md
 grep -q 'privatePathsAllowed' extensions/gentle-ai.ts
+grep -q 'if (privateAllowed || !matchesSensitivePathPattern' extensions/gentle-ai.ts
+# Every guard that matches private patterns must honor the fork allowance.
+unguarded=$(grep -n 'matchesSensitivePathPattern(' extensions/*.ts lib/*.ts | grep -v -e privatePathsAllowed -e privateAllowed -e '^lib/sensitive-paths.ts' -e 'import ' || true)
+if [ -n "$unguarded" ]; then echo "Guard de rutas privadas nuevo sin parche del fork:"; echo "$unguarded"; exit 1; fi
 
 git push -q origin autonomo
 echo "Listo: autonomo = $tag + parches. Reiniciá Pi para cargarlo."
