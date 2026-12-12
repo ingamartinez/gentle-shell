@@ -1,12 +1,30 @@
 #!/usr/bin/env bash
 # Fork autonomo: merge the latest upstream release tag into `autonomo`,
-# reinstall deps, run the fork's tests + typecheck and push.
-# Usage: scripts/fork-sync.sh [tag]   (default: newest upstream v* tag)
+# reinstall deps, run the fork's tests + typecheck.
+#
+# Publishing and installing are explicit, never a side effect:
+#   scripts/fork-sync.sh [tag] [--push] [--activate-bundle]
+#
+#   --push             push the result to origin/autonomo (default: stays local)
+#   --activate-bundle  install this checkout into ~/.gentle-shell and switch
+#                      `current` to it, so the `gentle-shell` command runs it
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+push=0
+activate=0
+tag=""
+for arg in "$@"; do
+	case "$arg" in
+		--push) push=1 ;;
+		--activate-bundle) activate=1 ;;
+		-*) echo "Opción desconocida: $arg" >&2; exit 2 ;;
+		*) tag="$arg" ;;
+	esac
+done
+
 git fetch -q upstream --tags
-tag="${1:-$(git tag -l 'v*' --sort=-v:refname | head -1)}"
+tag="${tag:-$(git tag -l 'v*' --sort=-v:refname | head -1)}"
 if git merge-base --is-ancestor "$tag" HEAD; then
 	# Up to date, but make sure the package-local binary for this version exists
 	# (a missing one makes Pi warn "package-local-binary-missing" every session).
@@ -57,5 +75,13 @@ grep -q 'if (privateAllowed || !matchesSensitivePathPattern' extensions/gentle-a
 unguarded=$(grep -n 'matchesSensitivePathPattern(' extensions/*.ts lib/*.ts | grep -v -e privatePathsAllowed -e privateAllowed -e '^lib/sensitive-paths.ts' -e 'import ' || true)
 if [ -n "$unguarded" ]; then echo "Guard de rutas privadas nuevo sin parche del fork:"; echo "$unguarded"; exit 1; fi
 
-git push -q origin autonomo
-echo "Listo: autonomo = $tag + parches. Reiniciá Pi para cargarlo."
+if [ "$activate" = 1 ]; then
+	scripts/activate-bundle.sh
+fi
+
+if [ "$push" = 1 ]; then
+	git push -q origin autonomo
+	echo "Listo: autonomo = $tag + parches, publicado en origin. Reiniciá Pi para cargarlo."
+else
+	echo "Listo: autonomo = $tag + parches (local). --push lo publica; --activate-bundle instala el CLI."
+fi
