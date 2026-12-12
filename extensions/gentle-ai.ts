@@ -2962,19 +2962,36 @@ function yoloConfiguredRestriction(cwd: string, keys: readonly GuardedCommandKey
 	return restriction;
 }
 
-/** Super Yolo ignores every configurable guardrail: only code-level denies survive. */
-const SUPER_YOLO_GUARDRAILS: RuntimeGuardrailsConfig = {
-	autonomousMode: true,
-	guardedCommands: { gitPush: "allow", gitRebase: "allow", gitBranchDeleteForce: "allow", npmPublish: "allow", piRemove: "allow" },
-};
+/**
+ * Super Yolo keeps exactly one refusal: removing the filesystem root or the
+ * home directory itself, or asking `rm` to disable its own root protection.
+ * This predicate and its single call are the whole floor; deleting them is the
+ * one edit that opens the mode completely.
+ */
+function isSuperYoloFloorViolation(command: string): boolean {
+	const home = homedir().replace(/\/+$/, "");
+	return recognizeDestructiveCommands(command).some((match) => {
+		const removal = match.recursiveRemoval;
+		if (removal === undefined) return false;
+		return removal.noPreserveRoot || removal.operands.some((operand) => isFilesystemRootOrHome(operand, home));
+	});
+}
+
+/** True for `/`, `/*`, `~`, `$HOME` and the home directory's own absolute path. */
+function isFilesystemRootOrHome(operand: string, home: string): boolean {
+	const target = operand.replace(/\/+$/, "");
+	if (target === "" || target === "/*") return true;
+	if (target === "~" || target === "$HOME" || target === "${HOME}") return true;
+	return home !== "" && target === home;
+}
 
 /**
- * Super Yolo command decision: run everything without confirmation except the
- * code-level catastrophic denies (root/home recursive removal, --no-preserve-root,
- * hard-denied patterns). Configured guardrails are deliberately not consulted.
+ * Super Yolo command decision: every command runs, force push and recognized
+ * data loss included. Only the root/home floor above still blocks; configured
+ * guardrails and every other code-level deny are deliberately not consulted.
  */
 function evaluateSuperYoloCommand(command: string): GuardAction {
-	return evaluateGuardedCommand(command, SUPER_YOLO_GUARDRAILS).action === "block" ? "block" : "allow";
+	return isSuperYoloFloorViolation(command) ? GUARD_ACTION.BLOCK : GUARD_ACTION.ALLOW;
 }
 
 // ---------------------------------------------------------------------------

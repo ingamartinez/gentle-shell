@@ -11,6 +11,18 @@ export interface DestructiveCommandMatch {
 	 * `rm` that runs before every other segment of the command; absent otherwise.
 	 */
 	removalTargets?: readonly string[];
+	/**
+	 * Operands and root-protection state of any recursive `rm`, including
+	 * wrapped, quoted and nested ones, so a policy can judge the removal itself.
+	 * Recognition only: no guard decision outside the Super Yolo floor reads it.
+	 */
+	recursiveRemoval?: RecursiveRemoval;
+}
+export interface RecursiveRemoval {
+	/** Operands with quotes already removed by the tokenizer; options and `--` skipped. */
+	operands: readonly string[];
+	/** True when the invocation disables `rm`'s own root protection. */
+	noPreserveRoot: boolean;
 }
 export interface Token {
 	value: string;
@@ -255,6 +267,18 @@ function removalTargets(args: readonly Token[]): string[] | undefined {
 	return targets.length > 0 ? targets : undefined;
 }
 
+/** Every operand of an `rm` invocation: options and `--` skipped, quoting already removed. */
+function removalOperands(args: readonly string[]): string[] {
+	const operands: string[] = [];
+	let options = true;
+	for (const arg of args) {
+		if (options && arg === "--") options = false;
+		else if (options && arg.startsWith("-")) continue;
+		else operands.push(arg);
+	}
+	return operands;
+}
+
 /**
  * Bodies of backtick command substitutions outside single quotes, with the
  * backslash escapes that backticks remove, and the offset of each opening
@@ -329,6 +353,10 @@ export function recognizeDestructiveCommands(command: string, depth = 0): Destru
 		if (name === "rm" && args.some((arg) => /^-[^-]*[rR]/.test(arg) || arg === "--recursive")) {
 			const rootTarget = args.some((arg) => /^(?:\/(?:\*+)?$|\.{1,2}\/?$|~(?:\/|$)|\$\{?HOME\}?(?:\/|$))/.test(arg));
 			add(DESTRUCTION_KIND.FILESYSTEM, rootTarget);
+			matches[matches.length - 1].recursiveRemoval = {
+				operands: removalOperands(args),
+				noPreserveRoot: args.includes("--no-preserve-root"),
+			};
 			const sequential = SEQUENTIAL_SEPARATORS.has(tokens[end]?.raw ?? "");
 			const targets = leadingRemovals && sequential && cursor === 0 && head.raw === "rm" ? removalTargets(segment.slice(1)) : undefined;
 			if (targets !== undefined) matches[matches.length - 1].removalTargets = targets;

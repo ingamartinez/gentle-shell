@@ -170,6 +170,24 @@ test("exposes literal removal targets only for a direct top-level rm that runs b
 	}
 });
 
+// Recognition only: every recursive removal exposes its operands and whether it
+// disables root protection, so a policy can judge the removal itself. No guard
+// decision outside the Super Yolo floor reads this evidence.
+test("records operands and root-protection state of every recursive removal", () => {
+	assert.deepEqual(recognizeDestructiveCommands(`rm -rf a b`)[0]?.recursiveRemoval, { operands: ["a", "b"], noPreserveRoot: false });
+	assert.deepEqual(recognizeDestructiveCommands(`rm -r -f -- ./data`)[0]?.recursiveRemoval, { operands: ["./data"], noPreserveRoot: false });
+	assert.deepEqual(recognizeDestructiveCommands(`rm --no-preserve-root -rf /`)[0]?.recursiveRemoval, { operands: ["/"], noPreserveRoot: true });
+	// Quoting is removed, so `"$HOME"` is the same operand as `$HOME`.
+	assert.deepEqual(recognizeDestructiveCommands(`rm -rf "$HOME"`)[0]?.recursiveRemoval, { operands: ["$HOME"], noPreserveRoot: false });
+	// Wrapped, nested and non-leading removals carry the same evidence.
+	assert.deepEqual(recognizeDestructiveCommands(`sudo rm -rf ~/tmp`)[0]?.recursiveRemoval, { operands: ["~/tmp"], noPreserveRoot: false });
+	assert.deepEqual(recognizeDestructiveCommands(`sh -c 'rm -rf /'`)[0]?.recursiveRemoval, { operands: ["/"], noPreserveRoot: false });
+	assert.deepEqual(recognizeDestructiveCommands(`git log -1; rm -rf ~`)[0]?.recursiveRemoval, { operands: ["~"], noPreserveRoot: false });
+	// Non-recursive removals and other effects carry none.
+	assert.equal(recognizeDestructiveCommands(`rm x.log`)[0]?.recursiveRemoval, undefined);
+	assert.equal(recognizeDestructiveCommands(`git push --force origin main`)[0]?.recursiveRemoval, undefined);
+});
+
 // gentle-shell#2349 (scope 1): a shell command names sensitive reads inside its
 // command string, so the sensitive-path deny list inspects the command's shell
 // words. The findings the #2174 data-argument exemption relies on still hold:

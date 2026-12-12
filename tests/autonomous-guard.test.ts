@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { __testing } from "../extensions/gentle-ai.ts";
@@ -1247,22 +1247,92 @@ test("evaluateBashPolicies: real runtime-guardrails policy allows a non-guarded 
 	}
 });
 
-test("evaluateSuperYoloCommand: waives data-loss and configured confirmations, keeps only catastrophic denies", () => {
+// Fork autonomo (odd/tasks/autonomo-super-yolo-destructive.md): Super Yolo runs
+// any data-loss command and any force push without asking or blocking. The one
+// floor it keeps is removing the filesystem root or the home directory itself
+// (`--no-preserve-root` included), decided by a single predicate.
+test("evaluateSuperYoloCommand: runs force push and destructive work, keeps only the root/home floor", () => {
 	const { evaluateSuperYoloCommand } = __testing;
-	// Ordinary data-loss commands run without confirmation.
-	assert.equal(evaluateSuperYoloCommand("rm -rf node_modules build"), "allow");
-	assert.equal(evaluateSuperYoloCommand("git rebase origin/main"), "allow");
-	assert.equal(evaluateSuperYoloCommand("git branch -D feature/x"), "allow");
-	assert.equal(evaluateSuperYoloCommand("npm publish"), "allow");
-	assert.equal(evaluateSuperYoloCommand("git push -u origin feature"), "allow");
-	// Code-level catastrophic denies survive: root/home removal and hard-coded
-	// destructive Git forms (reset --hard, forced clean, force push).
-	assert.equal(evaluateSuperYoloCommand("rm -rf /"), "block");
-	assert.equal(evaluateSuperYoloCommand("rm -rf ~"), "block");
-	assert.equal(evaluateSuperYoloCommand("rm -rf --no-preserve-root /"), "block");
-	assert.equal(evaluateSuperYoloCommand("git reset --hard HEAD~1"), "block");
-	assert.equal(evaluateSuperYoloCommand("git push --force origin main"), "block");
-	assert.equal(evaluateSuperYoloCommand("git clean -fd"), "block");
-	// Harmless commands are unaffected.
-	assert.equal(evaluateSuperYoloCommand("git status && npm test"), "allow");
+	const home = homedir();
+	const allowed = [
+		// T1 — every force-push spelling and combination.
+		"git push --force origin main",
+		"git push --force-with-lease origin main",
+		"git push --force-with-lease=origin/main origin main",
+		"git push --force-if-includes origin main",
+		"git push -f origin main",
+		"git push --force --force-with-lease origin main",
+		"git push -f --force-if-includes origin main",
+		"git -C /other push -f origin main",
+		// T2 — hard reset, forced clean and ordinary cleanup below home.
+		"git reset --hard HEAD~5",
+		"git clean -fdx",
+		"git clean --force -d",
+		"rm -rf ~/projects/cc/tmp",
+		`rm -rf ${home}/projects/cc/tmp`,
+		// The rest of the data-loss surface the spec measured as allowed.
+		"dropdb --if-exists gallery_x",
+		'psql -c "delete from asset_derivative_generations"',
+		"rm -rf bin/api/examples/imports",
+		"rm -rf node_modules build",
+		"git rebase origin/main",
+		"git branch -D feature/x",
+		"npm publish",
+		"chmod -R 777 .",
+		"chown -R deploy .",
+		// Harmless commands are unaffected.
+		"git push -u origin feature",
+		"git status && npm test",
+	];
+	for (const command of allowed) assert.equal(evaluateSuperYoloCommand(command), "allow", command);
+	// T3 — the floor: removing the filesystem root or the home directory itself.
+	const floor = [
+		"rm -rf /",
+		"rm -rf /*",
+		"rm -r -f //",
+		"rm -rf ~",
+		"rm -rf ~/",
+		"rm -rf $HOME",
+		"rm -rf ${HOME}/",
+		'rm -rf "$HOME"',
+		`rm -rf ${home}`,
+		`rm -rf ${home}/`,
+		"rm -rf --no-preserve-root /",
+		`rm --no-preserve-root -rf ${home}`,
+		// Wrapped and nested forms reach the same operands.
+		"sudo rm -rf ~",
+		"bash -c 'rm -rf /'",
+	];
+	for (const command of floor) assert.equal(evaluateSuperYoloCommand(command), "block", command);
+});
+
+// PRESERVE: the relaxation is the Super Yolo decision alone. The shared
+// classifier still blocks these commands in Normal, Auto and YOLO, however
+// permissive the configured actions are.
+test("evaluateGuardedCommand: force push, hard reset, forced clean and home removal stay blocked outside Super Yolo", () => {
+	const normal = { autonomousMode: false, guardedCommands: {} };
+	const permissive = {
+		autonomousMode: true,
+		guardedCommands: { gitPush: "allow", gitRebase: "allow", gitBranchDeleteForce: "allow", npmPublish: "allow", piRemove: "allow" },
+	} as const;
+	const blocked = [
+		"git push --force origin main", "git push -f origin main", "git push --force-with-lease origin main",
+		"git reset --hard HEAD~1", "git clean -fdx", "rm -rf ~/projects/cc/tmp",
+		"rm -rf /", "rm -rf ~", "rm -rf --no-preserve-root /", "chmod -R 777 .",
+	];
+	for (const command of blocked) {
+		assert.equal(evaluateGuardedCommand(command, normal).action, "block", command);
+		assert.equal(evaluateGuardedCommand(command, permissive).action, "block", command);
+		// YOLO never waives them either.
+		assert.equal(isReversibleYoloCommand(command, evaluateGuardedCommand(command, normal)), false, command);
+	}
+	// An absolute removal below home was never a hard deny: it keeps its
+	// recognized-data-loss confirmation.
+	const belowHome = `rm -rf ${homedir()}/projects/cc/tmp`;
+	for (const config of [normal, permissive]) {
+		const evaluation = evaluateGuardedCommand(belowHome, config);
+		assert.equal(evaluation.action, "confirm", belowHome);
+		assert.equal(evaluation.dataLoss, true, belowHome);
+		assert.equal(isReversibleYoloCommand(belowHome, evaluation), false, belowHome);
+	}
 });
