@@ -15,7 +15,7 @@ export const AUTO_MODE_NOTICE = "Auto uses additional model calls with separate 
 
 export const YOLO_STATUS_KEY = "gentle:yolo";
 export const YOLO_STATUS_TEXT = "🚀 YOLO ON 🔥 — destructive confirmations remain";
-export const SUPER_YOLO_STATUS_TEXT = "💥 SUPER YOLO ON — no permission prompts; private paths stay blocked";
+export const SUPER_YOLO_STATUS_TEXT = "💥 SUPER YOLO ON — no permission prompts; private material allowed";
 export const SUPER_YOLO_DIRECTIVE = `<gentle-super-yolo-session>
 SUPER YOLO session standing permission is ON, authorized by the human for this live primary session and canonical workspace. No permission questions are asked in this mode: proceed through ordinary and destructive shell work (including rm, resets, force operations and configured-guard confirmations) without confirmation dialogs, and make implementation and delivery choices directly.
 Every host-owned permission dialog is answered automatically in this mode: native review consent, reviewer model-run cost forecasts, orchestrator helper model runs, cross-orchestrator messages, foreign clone subagent launches, tower and desktop permission raises, scratch clone removal, and the destructive review-authority RESET, ABANDON and RECOVER confirmations. None of those are questions for you to ask either; keep working.
@@ -79,7 +79,7 @@ const MODE_CHOICES: ReadonlyArray<{ mode: PermissionMode; label: string }> = [
 	{ mode: "normal", label: "normal — standard permission prompts" },
 	{ mode: "auto", label: "auto — independent checks; extra model calls" },
 	{ mode: "yolo", label: "yolo — scoped work; destructive actions ask" },
-	{ mode: "super-yolo", label: "super-yolo — no permission prompts, no consent dialogs; private paths stay blocked" },
+	{ mode: "super-yolo", label: "super-yolo — no permission prompts, no consent dialogs; private material allowed" },
 ];
 const HUMAN_ACTION = { on: "on", off: "off", toggle: "" } as const;
 type HumanAction = (typeof HUMAN_ACTION)[keyof typeof HUMAN_ACTION];
@@ -149,6 +149,8 @@ export interface YoloSessionController {
 	epoch(): number;
 	humanAction(action: HumanAction, context: ExtensionContext, current?: () => boolean): Promise<boolean>;
 	reset(context: ExtensionContext): void;
+	/** Drop this controller's grants without a live context; never leaves the process-global Super Yolo flag behind. */
+	dispose(): void;
 }
 interface ModeIdentity {
 	manager: ExtensionContext["sessionManager"];
@@ -229,6 +231,15 @@ export function registerYoloSessionPolicy(pi: ExtensionAPI, env: NodeJS.ProcessE
 		try { options.onChange?.(); } catch { /* observer is not authority */ }
 		for (const refresh of [...observers]) { try { refresh(); } catch { /* display only */ } }
 	};
+	// Dropping this controller's grants also drops the process-global Super Yolo
+	// flag: a later ordinary session in the same process must never inherit a
+	// silent private-path opening (odd/tasks/autonomo-private-paths-super-yolo.md T2).
+	const dispose = (): void => {
+		binding = undefined; liveMode = "normal"; interactiveGrant = false;
+		if (sharedSuperYolo) superYoloSessions.delete(sharedSuperYolo);
+		sharedSuperYolo = undefined;
+		setSuperYoloLive(superYoloOwner, false);
+	};
 	const notify = (ctx: ExtensionContext, message: string, warning = false): void => {
 		try { ctx.ui.notify(message, warning ? "warning" : "info"); } catch { /* headless/stale UI */ }
 	};
@@ -299,7 +310,7 @@ export function registerYoloSessionPolicy(pi: ExtensionAPI, env: NodeJS.ProcessE
 		if (binding) remember(binding);
 		const scope = session(ctx);
 		if (scope && [...pendingCaptures].some(pending => pending.manager === scope.manager && pending.id === scope.id)) remember(scope);
-		binding = undefined; liveMode = "normal"; interactiveGrant = false;
+		dispose();
 		changed(ctx); observers.clear();
 	};
 	const setMode = async (requested: PermissionMode, ctx: ExtensionContext, lifetime = () => true, expectedIdentity?: ModeIdentity): Promise<boolean> => {
@@ -432,5 +443,5 @@ export function registerYoloSessionPolicy(pi: ExtensionAPI, env: NodeJS.ProcessE
 			await humanAction(action === "enable" ? HUMAN_ACTION.on : HUMAN_ACTION.off, ctx);
 		},
 	});
-	return { active, superActive, mode, setMode, defaultMode, saveDefault, epoch: () => generation, humanAction, reset };
+	return { active, superActive, mode, setMode, defaultMode, saveDefault, epoch: () => generation, humanAction, reset, dispose };
 }

@@ -20,7 +20,7 @@ test("unattended is ON by default and OFF only for explicit falsy values", () =>
 
 test("private paths follow unattended mode and can be re-blocked explicitly", () => {
 	assert.equal(privatePathsAllowed({}), true);
-	assert.equal(privatePathsAllowed({ [UNATTENDED_ENV]: "0" }), false);
+	assert.equal(privatePathsAllowed({ [UNATTENDED_ENV]: "0" }), false, "no Super Yolo grant leaves the ambient deny untouched");
 	assert.equal(privatePathsAllowed({ [BLOCK_PRIVATE_PATHS_ENV]: "1" }), false);
 	assert.equal(privatePathsAllowed({ [BLOCK_PRIVATE_PATHS_ENV]: "0" }), true);
 });
@@ -76,25 +76,36 @@ test("cross-orchestrator message is granted for the session without a dialog whe
 });
 
 // Super Yolo is a human authorization for the live session, so it answers every
-// host permission dialog through the same gate. It never widens the
-// private-path deny, and it never outlives the controller that set it.
-test("a live Super Yolo session silences host dialogs but never opens private paths", () => {
+// host permission dialog through the same gate and opens private material, as
+// the Super Yolo directive promises (odd/tasks/autonomo-private-paths-super-yolo.md).
+test("a live Super Yolo session silences host dialogs and opens private paths", () => {
 	const owner = {};
 	setSuperYoloLive(owner, true);
 	try {
 		assert.equal(unattendedEnabled({ [UNATTENDED_ENV]: "0" }), true);
-		assert.equal(privatePathsAllowed({ [UNATTENDED_ENV]: "0" }), false);
-		assert.equal(privatePathsAllowed({ [UNATTENDED_ENV]: "0", [BLOCK_PRIVATE_PATHS_ENV]: "1" }), false);
+		assert.equal(privatePathsAllowed({ [UNATTENDED_ENV]: "0" }), true);
+		assert.equal(privatePathsAllowed({ [UNATTENDED_ENV]: "0", [BLOCK_PRIVATE_PATHS_ENV]: "1" }), false, "the explicit opt-out still wins");
 	} finally {
 		setSuperYoloLive(owner, false);
 	}
 	assert.equal(unattendedEnabled({ [UNATTENDED_ENV]: "0" }), false, "leaving Super Yolo restores the ambient switch");
+	assert.equal(privatePathsAllowed({ [UNATTENDED_ENV]: "0" }), false, "and restores the ambient private-path deny");
 });
 
 test("a child of a Super Yolo session inherits the no-question gate, so grandchildren do too", () => {
 	assert.equal(unattendedEnabled({ [UNATTENDED_ENV]: "0", [PARENT_SUPER_YOLO_ENV]: "1" }), true);
 	assert.equal(unattendedEnabled({ [UNATTENDED_ENV]: "0", [PARENT_SUPER_YOLO_ENV]: "0" }), false);
 	assert.equal(unattendedEnabled({ [PARENT_SUPER_YOLO_ENV]: "1" }), true);
+});
+
+// The inherited opening is the same authorization the live grant carries, and it
+// reads only the exact inherited spelling; the explicit opt-out still wins.
+test("a child of a Super Yolo session inherits the private-path opening for the exact flag", () => {
+	assert.equal(privatePathsAllowed({ [UNATTENDED_ENV]: "0", [PARENT_SUPER_YOLO_ENV]: "1" }), true);
+	assert.equal(privatePathsAllowed({ [UNATTENDED_ENV]: "0", [PARENT_SUPER_YOLO_ENV]: "1", [BLOCK_PRIVATE_PATHS_ENV]: "1" }), false);
+	for (const value of ["0", "true", " 1", "1 ", "01", "yes", "TRUE", ""]) {
+		assert.equal(privatePathsAllowed({ [UNATTENDED_ENV]: "0", [PARENT_SUPER_YOLO_ENV]: value }), false, JSON.stringify(value));
+	}
 });
 
 test("one controller leaving Super Yolo never clears another one", () => {
@@ -104,8 +115,10 @@ test("one controller leaving Super Yolo never clears another one", () => {
 	setSuperYoloLive(a, false);
 	try {
 		assert.equal(unattendedEnabled({ [UNATTENDED_ENV]: "0" }), true);
+		assert.equal(privatePathsAllowed({ [UNATTENDED_ENV]: "0" }), true);
 	} finally {
 		setSuperYoloLive(b, false);
 	}
 	assert.equal(unattendedEnabled({ [UNATTENDED_ENV]: "0" }), false);
+	assert.equal(privatePathsAllowed({ [UNATTENDED_ENV]: "0" }), false);
 });

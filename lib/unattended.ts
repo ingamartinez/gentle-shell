@@ -26,9 +26,10 @@ export const UNATTENDED_ENV = "GENTLE_PI_UNATTENDED";
 
 /**
  * Private material (.env, .ssh, keys, auth.json, secrets/, cloud credentials)
- * may be read, edited and used when the task needs it. Follows unattended
- * mode; set `GENTLE_PI_BLOCK_PRIVATE_PATHS=1` to restore the hard block.
- * Internal desktop-action paths stay protected regardless.
+ * may be read, edited and used when the task needs it. Follows the live Super
+ * Yolo grant (and the flag its children inherit) as well as unattended mode;
+ * set `GENTLE_PI_BLOCK_PRIVATE_PATHS=1` to restore the hard block. Internal
+ * desktop-action paths stay protected regardless.
  */
 export const BLOCK_PRIVATE_PATHS_ENV = "GENTLE_PI_BLOCK_PRIVATE_PATHS";
 
@@ -62,21 +63,24 @@ export function superYoloLive(): boolean {
 export function privatePathsAllowed(env: Record<string, string | undefined> = process.env): boolean {
 	const block = env[BLOCK_PRIVATE_PATHS_ENV]?.trim().toLowerCase();
 	if (block === "1" || block === "true" || block === "on" || block === "yes") return false;
-	// Deliberately NOT Super Yolo aware: a sensitive path is a hard deny, not a
-	// question, so entering Super Yolo must not open secrets. This keeps the
-	// fork's original private-path policy byte-for-byte.
+	// Super Yolo is a human authorization for the live session, so it opens
+	// private material too, exactly as the Super Yolo directive promises. The
+	// overriding fork decision is odd/tasks/autonomo-private-paths-super-yolo.md.
+	if (superYoloLive()) return true;
+	// A child of a Super Yolo session inherits that authorization.
+	if (env[PARENT_SUPER_YOLO_ENV] === "1") return true;
 	return ambientUnattended(env);
 }
 
-/** Unattended without the live Super Yolo grant: the private-path policy base. */
+/** Ambient unattended mode, read independently of any Super Yolo grant. */
 function ambientUnattended(env: Record<string, string | undefined>): boolean {
 	const value = env[UNATTENDED_ENV]?.trim().toLowerCase();
 	return !(value === "0" || value === "false" || value === "off" || value === "no");
 }
 
 export function unattendedEnabled(env: Record<string, string | undefined> = process.env): boolean {
-	// Super Yolo silences host permission dialogs. It never widens
-	// `privatePathsAllowed` above, which stays a hard deny.
+	// Super Yolo silences host permission dialogs; private material follows
+	// `privatePathsAllowed` above.
 	if (superYoloLive()) return true;
 	// A child of a Super Yolo session inherits the dialog authorization.
 	if (env[PARENT_SUPER_YOLO_ENV] === "1") return true;

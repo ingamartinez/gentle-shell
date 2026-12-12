@@ -15,6 +15,9 @@ import { createGentleAiExtension, isDesktopActionPathOn } from "../extensions/ge
 // same patterns run over the command's shell words.
 
 type Handler = (event: { toolName: string; input: unknown; toolCallId: string }, ctx: ExtensionContext) => unknown;
+type ShutdownHandler = (event: { type: "session_shutdown"; reason: string }, ctx: ExtensionContext) => unknown;
+/** A probe harness: the call plus the host's own session-end hook for teardown. */
+type ToolCall = ((toolName: string, input: unknown) => Promise<{ block?: boolean; reason?: string } | undefined>) & { shutdown(): Promise<void> };
 
 interface HarnessOptions {
 	child?: boolean;
@@ -25,10 +28,14 @@ interface HarnessOptions {
 	onApprovalPrompt?: () => void;
 }
 
-function toolCall(options: HarnessOptions = {}) {
+function toolCall(options: HarnessOptions = {}): ToolCall {
 	const handlers: Handler[] = [];
+	const shutdowns: ShutdownHandler[] = [];
 	const pi = {
-		on: (name: string, handler: Handler) => { if (name === "tool_call") handlers.push(handler); },
+		on: (name: string, handler: Handler | ShutdownHandler) => {
+			if (name === "tool_call") handlers.push(handler as Handler);
+			if (name === "session_shutdown") shutdowns.push(handler as ShutdownHandler);
+		},
 		events: { on() {}, emit() {} },
 		registerTool() {}, registerCommand() {}, registerShortcut() {}, registerMessageRenderer() {},
 	} as unknown as ExtensionAPI;
@@ -42,13 +49,23 @@ function toolCall(options: HarnessOptions = {}) {
 	createGentleAiExtension({ processEnv: { GENTLE_PI_AGENTS_CHILD: options.child === true ? "1" : "0", GENTLE_PI_CONFIG_HOME: home, ...(options.agentHome === undefined ? {} : { GENTLE_PI_AGENT_HOME: options.agentHome }) }, nativeReviewCli: null })(pi);
 	const sessionManager = { getSessionId: () => "session-2349", getBranch: () => [], getEntries: () => [] };
 	const ctx = { cwd: process.cwd(), hasUI: false, sessionManager, ui: { confirm: async () => false, select: async () => { options.onApprovalPrompt?.(); return undefined; } } } as unknown as ExtensionContext;
-	return async (toolName: string, input: unknown) => {
+	const call = (async (toolName: string, input: unknown) => {
 		for (const handler of handlers) {
 			const result = await handler({ toolName, input, toolCallId: "probe" }, ctx);
 			if (result !== undefined) return result as { block?: boolean; reason?: string };
 		}
 		return undefined;
+	}) as ToolCall;
+	// End the fixture's session the way the host does: the live Super Yolo grant
+	// is process-global, so without this teardown it would outlive the fixture and
+	// open private paths for every later test in this file (T2).
+	let ended = false;
+	call.shutdown = async () => {
+		if (ended) return;
+		ended = true;
+		for (const handler of shutdowns) await handler({ type: "session_shutdown", reason: "quit" }, ctx);
 	};
+	return call;
 }
 
 const reason = (path: string) => `Gentle AI safety policy blocked access to sensitive path: ${path}. Ask the user for an explicit safer plan.`;
@@ -126,17 +143,55 @@ for (const command of shellAllow) {
 	});
 }
 
-// A sensitive path is denied in every permission mode, exactly like `read .env`,
+// A sensitive path is denied in every mode but Super Yolo, exactly like `read .env`,
 // and the ordinary-command allow path is untouched by the mode.
-for (const mode of ["yolo", "super-yolo"] as const) {
-	test(`${mode} keeps the shell sensitive-path deny and the ordinary allow (gentle-shell#2349)`, async () => {
-		let prompts = 0;
-		const call = toolCall({ mode, onApprovalPrompt: () => { prompts += 1; } });
-		assert.deepEqual(await call("bash", { command: "cat .env" }), { block: true, reason: reason(".env") });
-		assert.equal(prompts, 0, "the deny never reaches an approval dialog");
-		assert.equal(await call("bash", { command: "cat src/index.ts" }), undefined);
-	});
-}
+test("yolo keeps the shell sensitive-path deny and the ordinary allow (gentle-shell#2349)", async () => {
+	let prompts = 0;
+	const call = toolCall({ mode: "yolo", onApprovalPrompt: () => { prompts += 1; } });
+	assert.deepEqual(await call("bash", { command: "cat .env" }), { block: true, reason: reason(".env") });
+	assert.equal(prompts, 0, "the deny never reaches an approval dialog");
+	assert.equal(await call("bash", { command: "cat src/index.ts" }), undefined);
+});
+
+// Fork decision (odd/tasks/autonomo-private-paths-super-yolo.md T1): a session the
+// human settled in Super Yolo reads private material, for every file tool and for
+// the shell words, and still shows no approval dialog for it.
+test("super-yolo opens every private path for the file tools and the shell, with no dialog", async t => {
+	let prompts = 0;
+	const call = toolCall({ mode: "super-yolo", onApprovalPrompt: () => { prompts += 1; } });
+	t.after(() => call.shutdown());
+	for (const [toolName, input] of [
+		["read", { path: ".env" }],
+		["read", { path: ".env.local" }],
+		["read", { path: "~/.ssh/id_rsa" }],
+		["read", { path: "auth.json" }],
+		["write", { path: "secrets/token.txt", content: "x" }],
+		["edit", { path: "id_rsa.pem", edits: [] }],
+		["grep", { pattern: "API_KEY", path: ".env" }],
+		["find", { pattern: "*", path: "~/.ssh" }],
+		["ls", { path: "/home/u/.aws/credentials" }],
+		["bash", { command: "cat .env" }],
+		["bash", { command: "sudo cat ~/.ssh/id_rsa" }],
+		["bash", { command: "cat auth.json" }],
+	] as const) {
+		assert.equal(await call(toolName, input), undefined, `${toolName} ${JSON.stringify(input)}`);
+	}
+	assert.equal(await call("bash", { command: "cat src/index.ts" }), undefined);
+	assert.equal(prompts, 0, "private material never reaches an approval dialog");
+});
+
+// T2: the grant belongs to its session. Once the host ends that session, the
+// process-global flag is gone, so a later session in this process is closed again.
+test("a Super Yolo private-path grant ends with its session (T2)", async t => {
+	const superYolo = toolCall({ mode: "super-yolo" });
+	t.after(() => superYolo.shutdown());
+	assert.equal(await superYolo("read", { path: ".env" }), undefined, "the live grant opens the private path");
+	await superYolo.shutdown();
+	// A child session settles no mode of its own, so its deny can only come from
+	// the flag the ended controller would have left behind.
+	const child = toolCall({ child: true });
+	assert.deepEqual(await child("read", { path: ".env" }), { block: true, reason: reason(".env") });
+});
 
 // T7 (odd/tasks/herdr-desktop.md, B1): the desktop inbox, outbox and snapshots
 // under `<agentDir>/desktop/` are the human's channel into a live session, so
@@ -163,8 +218,9 @@ const desktopPaths = [
 ] as const;
 
 for (const mode of [undefined, "super-yolo"] as const) {
-	test(`the desktop action folders are sensitive paths for file tools and bash${mode ? ` in ${mode}` : ""} (T7)`, async () => {
+	test(`the desktop action folders are sensitive paths for file tools and bash${mode ? ` in ${mode}` : ""} (T7)`, async t => {
 		const call = toolCall({ ...(mode ? { mode } : {}), agentHome: CUSTOM_AGENT_HOME });
+		t.after(() => call.shutdown());
 		for (const path of desktopPaths) {
 			assert.deepEqual(await call("read", { path }), { block: true, reason: reason(path) }, `read ${path}`);
 			assert.deepEqual(await call("write", { path, content: "{}" }), { block: true, reason: reason(path) }, `write ${path}`);
@@ -256,19 +312,38 @@ test("MSYS and Cygwin drive spellings of the Windows home stay inside the deskto
 	assert.equal(isDesktopActionPathOn("/cygdrive/c/home/someone/.gentle-shell/agent/desktop", posixHost), false);
 });
 
-test("adding the desktop folders keeps every earlier deny and the ordinary allow (T7)", async () => {
-	for (const mode of [undefined, "super-yolo"] as const) {
-		const call = toolCall({ ...(mode ? { mode } : {}), agentHome: CUSTOM_AGENT_HOME });
-		for (const path of [".env", "~/.ssh/id_rsa", "secrets/x", "cert.pem", "~/.aws/credentials"]) {
-			assert.deepEqual(await call("read", { path }), { block: true, reason: reason(path) }, `${mode ?? "normal"} read ${path}`);
-		}
-		assert.deepEqual(await call("bash", { command: "cat ~/.aws/credentials" }), { block: true, reason: reason("~/.aws/credentials") });
-		for (const path of ["src/desktop/inbox.ts", "docs/desktop-feed.md", "lib/desktop-feed-actions.ts", "desktop/inbox/readme.md", `${CUSTOM_AGENT_HOME}-other/desktop/inbox/a.json`]) {
-			assert.equal(await call("read", { path }), undefined, path);
-			assert.equal(await call("write", { path, content: "x" }), undefined, path);
-		}
-		assert.equal(await call("bash", { command: "cat src/index.ts" }), undefined);
+test("adding the desktop folders keeps every earlier deny and the ordinary allow (T7)", async t => {
+	const call = toolCall({ agentHome: CUSTOM_AGENT_HOME });
+	t.after(() => call.shutdown());
+	for (const path of [".env", "~/.ssh/id_rsa", "secrets/x", "cert.pem", "~/.aws/credentials"]) {
+		assert.deepEqual(await call("read", { path }), { block: true, reason: reason(path) }, `read ${path}`);
 	}
+	assert.deepEqual(await call("bash", { command: "cat ~/.aws/credentials" }), { block: true, reason: reason("~/.aws/credentials") });
+	for (const path of ["src/desktop/inbox.ts", "docs/desktop-feed.md", "lib/desktop-feed-actions.ts", "desktop/inbox/readme.md", `${CUSTOM_AGENT_HOME}-other/desktop/inbox/a.json`]) {
+		assert.equal(await call("read", { path }), undefined, path);
+		assert.equal(await call("write", { path, content: "x" }), undefined, path);
+	}
+	assert.equal(await call("bash", { command: "cat src/index.ts" }), undefined);
+});
+
+// The same guard under Super Yolo: private material opens, the internal
+// desktop-action folders keep denying, and no dialog is shown either way.
+test("under Super Yolo the private list opens while the desktop action folders stay denied (T7, T1)", async t => {
+	let prompts = 0;
+	const call = toolCall({ mode: "super-yolo", agentHome: CUSTOM_AGENT_HOME, onApprovalPrompt: () => { prompts += 1; } });
+	t.after(() => call.shutdown());
+	for (const path of [".env", "~/.ssh/id_rsa", "secrets/x", "cert.pem", "~/.aws/credentials"]) {
+		assert.equal(await call("read", { path }), undefined, `read ${path}`);
+	}
+	assert.equal(await call("bash", { command: "cat ~/.aws/credentials" }), undefined);
+	const desktop = "~/.gentle-shell/agent/desktop/inbox/a.json";
+	assert.deepEqual(await call("read", { path: desktop }), { block: true, reason: reason(desktop) });
+	assert.deepEqual(await call("bash", { command: `printf '{}' > ${desktop}` }), { block: true, reason: reason(desktop) });
+	for (const path of ["src/desktop/inbox.ts", "docs/desktop-feed.md", "desktop/inbox/readme.md"]) {
+		assert.equal(await call("read", { path }), undefined, path);
+		assert.equal(await call("write", { path, content: "x" }), undefined, path);
+	}
+	assert.equal(prompts, 0, "neither the opening nor the desktop deny asks the human");
 });
 
 // The mode fixture above is only meaningful if it is live, so pin the modal it
@@ -514,9 +589,10 @@ const surfaceReason = (toolName: string) => `Gentle AI blocked an execution-surf
 const surfaceModes = [["normal", {}], ["yolo", { mode: "yolo" }], ["super-yolo", { mode: "super-yolo" }], ["child", { child: true }]] as const;
 
 for (const [label, options] of surfaceModes) {
-	test(`${label} blocks an external pane fallback by its input property (gentle-shell#379)`, async () => {
+	test(`${label} blocks an external pane fallback by its input property (gentle-shell#379)`, async t => {
 		let prompts = 0;
 		const call = toolCall({ ...options, onApprovalPrompt: () => { prompts += 1; } });
+		t.after(() => call.shutdown());
 		for (const toolName of ["intercom", "synthetic_surface"]) {
 			for (const value of [true, "yes"]) {
 				assert.deepEqual(await call(toolName, { action: "ask", cwd: "/tmp/other-repo", message: "do work", openProjectPaneIfMissing: value }), { block: true, reason: surfaceReason(toolName) }, `${toolName} ${String(value)}`);
@@ -525,8 +601,9 @@ for (const [label, options] of surfaceModes) {
 		assert.equal(prompts, 0, "the block never reaches an approval dialog");
 	});
 
-	test(`${label} leaves calls without a pane request untouched (gentle-shell#379)`, async () => {
+	test(`${label} leaves calls without a pane request untouched (gentle-shell#379)`, async t => {
 		const call = toolCall(options);
+		t.after(() => call.shutdown());
 		assert.equal(await call("synthetic_surface", { action: "send", cwd: "/tmp/other-repo" }), undefined);
 		assert.equal(await call("synthetic_surface", { action: "send", cwd: "/tmp/other-repo", openProjectPaneIfMissing: false }), undefined);
 		assert.equal(await call("read", { path: "src/index.ts" }), undefined);

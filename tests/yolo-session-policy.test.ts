@@ -79,7 +79,7 @@ const MODE_CHOICES = [
 	"normal — standard permission prompts",
 	"auto — independent checks; extra model calls",
 	"yolo — scoped work; destructive actions ask",
-	"super-yolo — no permission prompts, no consent dialogs; private paths stay blocked",
+	"super-yolo — no permission prompts, no consent dialogs; private material allowed",
 ];
 const STALE = "YOLO unchanged — the session changed while the menu was open.";
 const INVALID_SELECTION = "YOLO unchanged — invalid menu selection.";
@@ -109,9 +109,13 @@ function selectorHost(t: test.TestContext, env: NodeJS.ProcessEnv = {}) {
 		registerCommand: (name: string, command: { handler(args: string, ctx: ExtensionContext): Promise<void> }) => commands.set(name, command),
 		events: { on() {}, emit() {} },
 	} as unknown as ExtensionAPI;
-	registerYoloSessionPolicy(pi, { ...env, GENTLE_PI_CONFIG_HOME: home }, {
+	const controller = registerYoloSessionPolicy(pi, { ...env, GENTLE_PI_CONFIG_HOME: home }, {
 		onChange: () => { changes++; }, resolveIdentity: async () => workspaceIdentity,
 	});
+	// A test that settles Super Yolo must end its session: the grant is
+	// process-global, so leaving it behind would open private paths for the rest
+	// of this file (odd/tasks/autonomo-private-paths-super-yolo.md T2).
+	t.after(() => controller.reset(context));
 	const files = () => Object.fromEntries(readdirSync(home).sort().map(name => [name, readFileSync(join(home, name), "utf8")]));
 	return {
 		context, notices, prompts, statuses, files, other,
@@ -245,7 +249,7 @@ test("YOLO selector does not prompt or upgrade headless, RPC, or child sessions"
 	}
 });
 
-test("selector-selected super-yolo preserves the private-path gate and human question boundary", async t => {
+test("selector-selected super-yolo opens private paths, keeps the human question boundary and ends with its session", async t => {
 	const root = mkdtempSync(join(tmpdir(), "yolo-selector-guards-"));
 	t.after(() => rmSync(root, { recursive: true, force: true }));
 	const home = join(root, "config"), workspace = join(root, "workspace");
@@ -276,16 +280,22 @@ test("selector-selected super-yolo preserves the private-path gate and human que
 		for (const fn of handlers.get("tool_call") ?? []) { const next = await fn(event, ctx); if (next !== undefined) result = next; }
 		return result;
 	};
-	const deniedPath = "private-fixture/.env"; // A lexical input only; no file is created or read.
-	assert.deepEqual(await emit({ toolName: "read", toolCallId: "read-1", input: { path: deniedPath } }), {
-		block: true, reason: `Gentle AI safety policy blocked access to sensitive path: ${deniedPath}. Ask the user for an explicit safer plan.`,
-	});
+	// Ending the session is the host's own hook; the grant must not survive it (T2).
+	const endSession = async () => { for (const fn of handlers.get("session_shutdown") ?? []) await fn({ type: "session_shutdown", reason: "quit" }, ctx); };
+	t.after(endSession);
+	const privatePath = "private-fixture/.env"; // A lexical input only; no file is created or read.
+	assert.equal(await emit({ toolName: "read", toolCallId: "read-1", input: { path: privatePath } }), undefined);
+	// The human question boundary is unchanged: a product question is not a host permission dialog.
 	const question = { toolName: "ask_user_choice", toolCallId: "question-1", input: { question: "Approve?", options: ["Yes", "No"] } };
 	const original = structuredClone(question);
 	assert.equal(await emit(question), undefined);
 	assert.deepEqual(question, original);
 	assert.equal(selects, 1); assert.equal(confirms, 0); assert.equal(nativeCalls, 0);
 	assert.deepEqual(readdirSync(home), []);
+	await endSession();
+	assert.deepEqual(await emit({ toolName: "read", toolCallId: "read-2", input: { path: privatePath } }), {
+		block: true, reason: `Gentle AI safety policy blocked access to sensitive path: ${privatePath}. Ask the user for an explicit safer plan.`,
+	});
 });
 
 test("legacy YOLO enable, disable and status remain explicit; super-yolo status is truthful", async t => {

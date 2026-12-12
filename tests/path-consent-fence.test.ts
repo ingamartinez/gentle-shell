@@ -69,9 +69,14 @@ function fixture(t: test.TestContext, options: { mode?: PermissionMode; hasUI?: 
 		return undefined;
 	}
 	let callId = 0;
-	return { dir, repo, config, temp, git, manager, ctx, pi, env, prompts, permissionEvents, emit, classifications: () => classifications,
+	const probe = { dir, repo, config, temp, git, manager, ctx, pi, env, prompts, permissionEvents, emit, classifications: () => classifications,
 		call: (toolName: string, input: unknown, on?: ExtensionContext) => emit("tool_call", { type: "tool_call", toolName, input, toolCallId: `path-${++callId}` }, on),
 	};
+	// The host ends every session with `session_shutdown`, which is what drops the
+	// process-global Super Yolo grant (T2). Without it a Super Yolo fixture would
+	// open private paths for every later test in the file.
+	t.after(() => emit("session_shutdown", { type: "session_shutdown", reason: "quit" }, ctx));
+	return probe;
 }
 
 function isolateFixedTempRoots(t: test.TestContext, temp: string, target: string, repo: string) {
@@ -162,7 +167,8 @@ for (const relayed of [false, true]) {
 }
 
 // S2: a child launched from a Super Yolo session is Super Yolo for permission asks;
-// S3: sensitive-path denials still come first.
+// fork decision (odd/tasks/autonomo-private-paths-super-yolo.md): that includes
+// private material, and the deny that used to come first is gone with it.
 const guardedCommand = "git push origin main";
 const unconfirmedCommand = { block: true, reason: "Gentle AI safety policy blocked the command because it was not confirmed." };
 
@@ -174,13 +180,13 @@ function isolateUserGuardrails(t: test.TestContext, config: string) {
 }
 
 for (const relayed of [false, true]) {
-	test(`a ${relayed ? "relayed-UI" : "headless"} child of a Super Yolo session writes outside and runs a guarded command without asking, but secrets stay denied (S2, S3)`, async t => {
+	test(`a ${relayed ? "relayed-UI" : "headless"} child of a Super Yolo session writes outside, runs a guarded command and reads secrets without asking (S2)`, async t => {
 		const f = fixture(t, { hasUI: relayed, env: { GENTLE_PI_AGENTS_CHILD: "1", [PARENT_SUPER_YOLO_ENV]: "1", ...relayed ? { [PATH_CONSENT_PARENT_ASKS_ENV]: "1" } : {} } });
 		isolateUserGuardrails(t, f.config);
 		for (const [tool, input] of inputs(outside)) assert.equal(await f.call(tool, input), undefined, tool);
 		assert.equal(await f.call("bash", { command: guardedCommand }), undefined);
 		const secret = join(outsideDir, ".en" + "v");
-		for (const [tool, input] of inputs(secret)) assert.deepEqual(await f.call(tool, input), sensitiveBlock(secret), tool);
+		for (const [tool, input] of inputs(secret)) assert.equal(await f.call(tool, input), undefined, `${tool} ${secret}`);
 		assert.deepEqual(f.prompts, []);
 		assert.deepEqual(f.permissionEvents, []);
 	});
@@ -208,7 +214,7 @@ test("a child reads the Super Yolo flag only at startup; setting it later grants
 	assert.deepEqual(f.prompts, [prompt("write", outside)]);
 });
 
-test("an in-process subagent of a Super Yolo session writes outside and runs a guarded command without asking, but secrets stay denied (S2, S3)", async t => {
+test("an in-process subagent of a Super Yolo session writes outside, runs a guarded command and reads secrets without asking (S2)", async t => {
 	const f = fixture(t, { mode: "super-yolo" });
 	isolateUserGuardrails(t, f.config);
 	assert.equal(await f.call("ls", {}), undefined, "a primary call settles the session mode, as session_start does");
@@ -216,7 +222,8 @@ test("an in-process subagent of a Super Yolo session writes outside and runs a g
 	for (const [tool, input] of inputs(outside)) assert.equal(await f.call(tool, input), undefined, tool);
 	assert.equal(await f.call("bash", { command: guardedCommand }), undefined);
 	const secret = join(outsideDir, ".en" + "v");
-	assert.deepEqual(await f.call("read", { path: secret }), sensitiveBlock(secret));
+	assert.equal(await f.call("read", { path: secret }), undefined);
+	assert.equal(await f.call("bash", { command: `cat ${secret}` }), undefined);
 	assert.deepEqual(f.prompts, []);
 });
 
@@ -229,17 +236,30 @@ test("an in-process subagent of another session is not Super Yolo (S2)", async t
 	assert.deepEqual(f.prompts, [prompt("write", outside)]);
 });
 
-// S3: built at runtime so no literal secret path sits in this file.
+// S3 under the fork decision: a Super Yolo session reads private material for
+// every file tool, with no dialog, from the primary session and from its children.
+// Built at runtime so no literal secret path sits in this file.
 const secretPaths = () => [join(outsideDir, "auth" + ".json"), join(homedir(), ".s" + "sh", "id_" + "rsa"), join(outsideDir, "sec" + "rets", "notes.md")];
 
 for (const child of [false, true]) {
-	test(`a Super Yolo ${child ? "child" : "primary session"} still denies auth.json, ~/.ssh/id_rsa and secrets/ for every file tool (S3)`, async t => {
+	test(`a Super Yolo ${child ? "child" : "primary session"} reads auth.json, ~/.ssh/id_rsa and secrets/ with every file tool, with no dialog (S3)`, async t => {
 		const f = fixture(t, child ? { env: { GENTLE_PI_AGENTS_CHILD: "1", [PARENT_SUPER_YOLO_ENV]: "1", [PATH_CONSENT_PARENT_ASKS_ENV]: "1" } } : { mode: "super-yolo" });
-		for (const path of secretPaths()) for (const [tool, input] of inputs(path)) assert.deepEqual(await f.call(tool, input), sensitiveBlock(path), `${tool} ${path}`);
+		for (const path of secretPaths()) for (const [tool, input] of inputs(path)) assert.equal(await f.call(tool, input), undefined, `${tool} ${path}`);
 		assert.deepEqual(f.prompts, []);
 		assert.deepEqual(f.permissionEvents, []);
 	});
 }
+
+// T2: the opening belongs to the session that holds the grant. Ending it drops
+// the process-global flag, so a session that settles nothing of its own is closed again.
+test("a Super Yolo session's private-path opening ends with the session (T2)", async t => {
+	const f = fixture(t, { mode: "super-yolo" });
+	const secret = join(outsideDir, ".en" + "v");
+	assert.equal(await f.call("read", { path: secret }), undefined, "the live grant opens the private path");
+	await f.emit("session_shutdown", { type: "session_shutdown", reason: "quit" });
+	const child = fixture(t, { env: { GENTLE_PI_AGENTS_CHILD: "1", [PATH_CONSENT_PARENT_ASKS_ENV]: "1" } });
+	assert.deepEqual(await child.call("read", { path: secret }), sensitiveBlock(secret));
+});
 
 test("a Super Yolo child keeps the child block on recognized destructive commands (S2)", async t => {
 	const f = fixture(t, { env: { GENTLE_PI_AGENTS_CHILD: "1", [PARENT_SUPER_YOLO_ENV]: "1", [PATH_CONSENT_PARENT_ASKS_ENV]: "1" } });
@@ -634,11 +654,12 @@ test("a child-process agent_end never decrements the parent's subagent depth", a
 	assert.deepEqual(f.prompts, []);
 });
 
-test("Super Yolo waives outside permission asks, but not sensitive-path denials", async t => {
+test("Super Yolo waives outside permission asks and the sensitive-path deny, without a dialog", async t => {
 	const f = fixture(t, { mode: "super-yolo" });
 	assert.equal(await f.call("write", { path: outside, content: "fixture" }), undefined);
 	const path = join(outside, ".env");
-	assert.deepEqual(await f.call("read", { path }), { block: true, reason: `Gentle AI safety policy blocked access to sensitive path: ${path}. Ask the user for an explicit safer plan.` });
+	assert.equal(await f.call("read", { path }), undefined);
+	assert.equal(await f.call("bash", { command: `cat ${path}` }), undefined);
 	assert.deepEqual(f.prompts, []);
 	assert.equal(f.classifications(), 0);
 });
