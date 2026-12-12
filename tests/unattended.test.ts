@@ -122,3 +122,21 @@ test("one controller leaving Super Yolo never clears another one", () => {
 	assert.equal(unattendedEnabled({ [UNATTENDED_ENV]: "0" }), false);
 	assert.equal(privatePathsAllowed({ [UNATTENDED_ENV]: "0" }), false);
 });
+
+// R1-002: the grant belongs to the session that holds it. A second session in the
+// same process is exactly as closed as it was at baseline, dialogs included.
+test("a live Super Yolo grant answers for its own session only", () => {
+	const owner = {}, calling = {}, other = {};
+	setSuperYoloLive(owner, true, calling);
+	try {
+		assert.equal(privatePathsAllowed({ [UNATTENDED_ENV]: "0" }, calling), true);
+		assert.equal(unattendedEnabled({ [UNATTENDED_ENV]: "0" }, calling), true);
+		assert.equal(privatePathsAllowed({ [UNATTENDED_ENV]: "0" }, other), false, "another session in this process stays closed");
+		assert.equal(unattendedEnabled({ [UNATTENDED_ENV]: "0" }, other), false);
+		assert.equal(privatePathsAllowed({ [UNATTENDED_ENV]: "0", [BLOCK_PRIVATE_PATHS_ENV]: "1" }, calling), false, "the explicit opt-out still wins");
+	} finally {
+		setSuperYoloLive(owner, false, calling);
+	}
+	assert.equal(privatePathsAllowed({ [UNATTENDED_ENV]: "0" }, calling), false, "disposing the owner clears its grant");
+	assert.equal(unattendedEnabled({}, other), true, "ambient unattended mode is untouched by the scoping");
+});

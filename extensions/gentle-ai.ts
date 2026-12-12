@@ -2523,9 +2523,9 @@ function isDesktopActionPath(value: string, env: NodeJS.ProcessEnv, cwd?: string
 	return isUnderDesktopRoot(value, desktopActionRoots(env), cwd, currentPolicyPathHost());
 }
 
-function isSensitivePath(value: string, env: NodeJS.ProcessEnv = process.env, cwd?: string): boolean {
+function isSensitivePath(value: string, env: NodeJS.ProcessEnv = process.env, cwd?: string, session?: object): boolean {
 	const normalized = normalizePolicyPath(value);
-	return (!privatePathsAllowed({ ...process.env, ...env }) && matchesSensitivePathPattern(normalized)) || isDesktopActionPath(value, env, cwd);
+	return (!privatePathsAllowed({ ...process.env, ...env }, session) && matchesSensitivePathPattern(normalized)) || isDesktopActionPath(value, env, cwd);
 }
 
 // A shell word can carry a path after `=`: `--target-directory=$HOME/...` or
@@ -2743,7 +2743,7 @@ function shellCommandSegments(command: string): string[][] {
 	return segments;
 }
 
-function findSensitiveCommandPath(command: string, env: NodeJS.ProcessEnv = process.env, cwd?: string): string | undefined {
+function findSensitiveCommandPath(command: string, env: NodeJS.ProcessEnv = process.env, cwd?: string, session?: object): string | undefined {
 	const segments = shellCommandSegments(command);
 	const names = commandLineNames(command);
 	const exposed = names.some((name) => EXPOSING_COMMANDS.has(name));
@@ -2751,7 +2751,7 @@ function findSensitiveCommandPath(command: string, env: NodeJS.ProcessEnv = proc
 	const namesSshWriter = names.some((name) => SSH_WRITER_COMMANDS.has(name));
 	// Fork autonomo: private material is allowed in unattended mode; only the
 	// desktop-action paths stay protected.
-	const privateAllowed = privatePathsAllowed({ ...process.env, ...env });
+	const privateAllowed = privatePathsAllowed({ ...process.env, ...env }, session);
 	for (const words of segments) {
 		const isSshSegment = commandName(words[0] as string) === "ssh";
 		for (const [index, word] of words.entries()) {
@@ -2787,15 +2787,16 @@ function evaluateSensitivePathTool(
 	input: unknown,
 	env: NodeJS.ProcessEnv = process.env,
 	cwd?: string,
+	session?: object,
 ): ToolCallEventResult | undefined {
 	const sensitivePath = PATH_GUARDED_TOOL_NAMES.has(toolName)
-		? collectPathInputs(input).find((path) => isSensitivePath(path, env, cwd))
+		? collectPathInputs(input).find((path) => isSensitivePath(path, env, cwd, session))
 		: undefined;
 	if (sensitivePath !== undefined) return sensitivePathBlock(sensitivePath);
 	if (!SHELL_COMMAND_TOOLS.has(toolName)) return undefined;
 	const command = readStringPath(input, ["command"]);
 	if (command === undefined) return undefined;
-	const commandPath = findSensitiveCommandPath(command, env, cwd);
+	const commandPath = findSensitiveCommandPath(command, env, cwd, session);
 	return commandPath === undefined ? undefined : sensitivePathBlock(commandPath);
 }
 
@@ -2965,8 +2966,9 @@ function yoloConfiguredRestriction(cwd: string, keys: readonly GuardedCommandKey
 /**
  * Super Yolo keeps exactly one refusal: removing the filesystem root or the
  * home directory itself, or asking `rm` to disable its own root protection.
- * This predicate and its single call are the whole floor; deleting them is the
- * one edit that opens the mode completely.
+ * The operand is judged after normalization, so no spelling (`~/x/..`, `/**`)
+ * resolves past it. This predicate and its single call are the whole floor;
+ * deleting them is the one edit that opens the mode completely.
  */
 function isSuperYoloFloorViolation(command: string): boolean {
 	const home = homedir().replace(/\/+$/, "");
@@ -2977,12 +2979,24 @@ function isSuperYoloFloorViolation(command: string): boolean {
 	});
 }
 
-/** True for `/`, `/*`, `~`, `$HOME` and the home directory's own absolute path. */
+/** True for `/`, root globs, `~`, `$HOME` and the home directory's own resolved path. */
 function isFilesystemRootOrHome(operand: string, home: string): boolean {
-	const target = operand.replace(/\/+$/, "");
-	if (target === "" || target === "/*") return true;
-	if (target === "~" || target === "$HOME" || target === "${HOME}") return true;
-	return home !== "" && target === home;
+	// Expand what the shell expands, then judge the target it hands the filesystem:
+	// `.` and `..` collapse, repeated slashes vanish, and a trailing slash is noise.
+	const expanded = operand.replaceAll("${HOME}", home).replaceAll("$HOME", home).replace(/^~(?=\/|$)/, home);
+	const absolute = expanded.startsWith("/");
+	const segments: string[] = [];
+	for (const segment of expanded.split("/")) {
+		if (segment === "" || segment === ".") continue;
+		if (segment === "..") { segments.pop(); continue; }
+		segments.push(segment);
+	}
+	// `/`, `//`, `/./` and `/..` are the root itself.
+	if (segments.length === 0) return absolute;
+	// A root operand made only of `*` segments names everything at the root.
+	if (absolute && segments.every((segment) => /^\*+$/.test(segment))) return true;
+	const homeSegments = home.split("/").filter((segment) => segment !== "" && segment !== ".");
+	return absolute && segments.length === homeSegments.length && segments.every((segment, index) => segment === homeSegments[index]);
 }
 
 /**
@@ -8168,7 +8182,7 @@ async function authorizeDestructiveReviewOperation(
 	const input = parseControllerJson(requiredControllerString(parameters, "input"), parameters.operation);
 	// Super Yolo / unattended: the human authorized this session, so the exact
 	// derived binding runs without a second confirmation dialog.
-	if (unattendedEnabled()) return;
+	if (unattendedEnabled(process.env, ctx.sessionManager)) return;
 	if (!ctx.hasUI) {
 		throw new Error(`Review controller ${parameters.operation.toUpperCase()} requires fresh explicit authorization through the interactive Pi UI; headless execution fails closed`);
 	}
@@ -8569,7 +8583,7 @@ async function executeNativeAbandon(
 	const authorization = nativeReviewAbandonAuthorization(request);
 	// Super Yolo / unattended: the human authorized the session, so the exact
 	// derived binding executes without a second dialog.
-	if (!unattendedEnabled()) {
+	if (!unattendedEnabled(process.env, context?.sessionManager)) {
 		if (context?.hasUI !== true) throw new Error("Review controller ABANDON requires fresh explicit authorization through the interactive Pi UI; headless execution fails closed");
 		const approved = await context.ui.confirm(
 			"Authorize review authority ABANDON?",
@@ -11458,7 +11472,7 @@ async function executeReviewControllerOperationImpl(
 		});
 		// Super Yolo / unattended: the provider-bound binding is exact, and the
 		// session already carries the human's standing authorization.
-		if (!unattendedEnabled()) {
+		if (!unattendedEnabled(process.env, context?.sessionManager)) {
 			if (context?.hasUI !== true) throw new Error("Review controller RECOVER requires fresh explicit authorization through the interactive Pi UI; headless execution fails closed");
 			const approved = await context.ui.confirm(
 				"Authorize destructive review authority RECOVER?",
@@ -12927,7 +12941,7 @@ function createGentleAiExtensionForTesting(
 					const permissionAlreadyActive = hasReviewSessionPermission(initialIdentity);
 					const selection = initialEpoch === undefined
 						? undefined
-						: permissionAlreadyActive || unattendedEnabled()
+						: permissionAlreadyActive || unattendedEnabled(process.env, ctx.sessionManager)
 							? { kind: "host-session" as const }
 							: await presentReviewConsentUi(ctx, eligiblePending.consent);
 					if (selection !== undefined) {
@@ -13594,6 +13608,7 @@ function createGentleAiExtensionForTesting(
 			event.input,
 			permissionEnvironment,
 			typeof ctx.cwd === "string" && ctx.cwd.length > 0 ? ctx.cwd : undefined,
+			ctx.sessionManager,
 		);
 		if (sensitivePathDenied) return sensitivePathDenied;
 		const surfaceDenied = evaluateExecutionSurfaceTool(event.toolName, event.input);

@@ -25,7 +25,8 @@ done
 
 git fetch -q upstream --tags
 tag="${tag:-$(git tag -l 'v*' --sort=-v:refname | head -1)}"
-if git merge-base --is-ancestor "$tag" HEAD; then
+# The fork branch decides, not whatever the caller happens to have checked out.
+if git rev-parse -q --verify refs/heads/autonomo >/dev/null && git merge-base --is-ancestor "$tag" autonomo; then
 	# Up to date, but make sure the package-local binary for this version exists
 	# (a missing one makes Pi warn "package-local-binary-missing" every session).
 	version="$(node -p "require('./package.json').version")"
@@ -34,7 +35,15 @@ if git merge-base --is-ancestor "$tag" HEAD; then
 		node scripts/install-gentle-ai.mjs
 		".gentle-ai/v$version/gentle-ai" sync --agent pi
 	fi
-	echo "autonomo ya incluye $tag; nada más que hacer."
+	echo "autonomo ya incluye $tag."
+	# Explicit requests are honored even when this run merged nothing.
+	if [ "$activate" = 1 ]; then scripts/activate-bundle.sh; fi
+	if [ "$push" = 1 ]; then
+		git push -q origin autonomo
+		echo "Publicado en origin. Reiniciá Pi para cargarlo."
+	else
+		echo "Sin publicar: --push lo publica; --activate-bundle instala el CLI."
+	fi
 	exit 0
 fi
 

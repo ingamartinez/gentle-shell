@@ -226,7 +226,7 @@ export function registerYoloSessionPolicy(pi: ExtensionAPI, env: NodeJS.ProcessE
 		if (sharedSuperYolo) superYoloSessions.delete(sharedSuperYolo);
 		sharedSuperYolo = binding && liveMode === "super-yolo" ? binding.manager : undefined;
 		if (sharedSuperYolo && binding) superYoloSessions.set(sharedSuperYolo, binding.id);
-		setSuperYoloLive(superYoloOwner, sharedSuperYolo !== undefined);
+		setSuperYoloLive(superYoloOwner, sharedSuperYolo !== undefined, sharedSuperYolo);
 		publish(ctx);
 		try { options.onChange?.(); } catch { /* observer is not authority */ }
 		for (const refresh of [...observers]) { try { refresh(); } catch { /* display only */ } }

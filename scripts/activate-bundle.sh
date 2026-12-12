@@ -42,7 +42,10 @@ if [ "$dry" = 1 ]; then
 fi
 
 tmp="$(mktemp -d)"
-trap 'rm -rf "$tmp"' EXIT
+# Build beside the destination. The destination may be the live installation
+# (same shell+pi pair), so it is replaced only after the staged copy validates.
+stage="$prefix/versions/$id.staging.$$"
+trap 'rm -rf "$tmp" "$stage"' EXIT
 
 # prepack runs the whole suite; this installer only needs the packaged files.
 tarball="$(npm pack --ignore-scripts --pack-destination "$tmp" | tail -1)"
@@ -51,9 +54,8 @@ if [ ! -f "$tmp/$tarball" ]; then
 	exit 1
 fi
 
-rm -rf "$target"
-mkdir -p "$target"
-cat > "$target/package.json" <<JSON
+mkdir -p "$stage"
+cat > "$stage/package.json" <<JSON
 {
 	"name": "gentle-shell-distribution",
 	"version": "$shell_version",
@@ -64,14 +66,38 @@ cat > "$target/package.json" <<JSON
 	}
 }
 JSON
-printf 'allowBuilds:\n  gentle-pi: true\nstrictDepBuilds: false\n' > "$target/pnpm-workspace.yaml"
-printf '%s\n' "$id" > "$target/.gentle-shell-version"
+printf 'allowBuilds:\n  gentle-pi: true\nstrictDepBuilds: false\n' > "$stage/pnpm-workspace.yaml"
+printf '%s\n' "$id.staging.$$" > "$stage/.gentle-shell-version"
 
-( cd "$target" && pnpm install --prefer-offline )
+( cd "$stage" && pnpm install --prefer-offline )
 
 # pnpm 10 ignores pnpm-workspace allowBuilds, so gentle-pi's postinstall (the
 # package-local gentle-ai binary) is skipped; run the same installer it would.
-( cd "$target/node_modules/gentle-pi" && node scripts/install-gentle-ai.mjs )
+( cd "$stage/node_modules/gentle-pi" && node scripts/install-gentle-ai.mjs )
+
+# Validate the staged copy before anything points at it: its marker names it, the
+# package it installed is this checkout, and its own `--version` prints.
+staged_id="$id.staging.$$"
+if [ "$(cat "$stage/.gentle-shell-version")" != "$staged_id" ]; then
+	echo "El bundle preparado no tiene su propio marcador de versión" >&2
+	exit 1
+fi
+installed="$(node -p "require('$stage/node_modules/gentle-pi/package.json').version" 2>/dev/null || true)"
+if [ "$installed" != "$shell_version" ]; then
+	echo "El bundle preparado instala gentle-pi $installed; se esperaba $shell_version" >&2
+	exit 1
+fi
+printed="$(GENTLE_SHELL_VERIFY_VERSION="$staged_id" node "$stage/node_modules/gentle-pi/bin/gentle-shell.mjs" --version 2>&1 || true)"
+case "$printed" in
+	*"$shell_version"*) ;;
+	*) echo "El bundle preparado no reporta su versión con --version:" >&2; echo "$printed" >&2; exit 1 ;;
+esac
+
+# Commit: the validated copy becomes the destination and only then does
+# `current` name it, so a failure above never replaces a working installation.
+printf '%s\n' "$id" > "$stage/.gentle-shell-version"
+rm -rf "$target"
+mv "$stage" "$target"
 
 # `mv` over a symlink to a directory follows the link and drops the new link
 # inside the target, silently leaving the old version active. Replace it.

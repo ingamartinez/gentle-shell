@@ -1302,8 +1302,25 @@ test("evaluateSuperYoloCommand: runs force push and destructive work, keeps only
 		// Wrapped and nested forms reach the same operands.
 		"sudo rm -rf ~",
 		"bash -c 'rm -rf /'",
+		// R1-001: the floor judges the target the shell resolves, not the spelling.
+		"rm -rf ~/tmp/..",
+		`rm -rf ${home}/projects/..`,
+		"rm -rf ~/.",
+		"rm -rf ~//",
+		`rm -rf ${home}/./`,
+		"rm -rf /./",
+		"rm -rf /..",
+		// R3-FLOOR-GLOB: any root operand made only of `*` segments is the root.
+		"rm -rf /**",
+		"rm -rf /***",
+		"rm -rf /*/*",
+		"rm -rf /*/**",
 	];
 	for (const command of floor) assert.equal(evaluateSuperYoloCommand(command), "block", command);
+	// Normalizing must not close anything below home or any non-root glob.
+	for (const command of [`rm -rf ${home}/projects/../tmp/build`, "rm -rf /var/tmp/*", "rm -rf *", "rm -rf ./*"]) {
+		assert.equal(evaluateSuperYoloCommand(command), "allow", command);
+	}
 });
 
 // PRESERVE: the relaxation is the Super Yolo decision alone. The shared

@@ -233,6 +233,10 @@ test("an in-process subagent of another session is not Super Yolo (S2)", async t
 	const other = { ...f.ctx, sessionManager: SessionManager.inMemory(f.repo) } as ExtensionContext;
 	await f.emit("before_agent_start", namedAgentStart, other);
 	assert.deepEqual(await f.call("write", { path: outside, content: "fixture" }, other), declined);
+	// R1-002: the live grant opens private material for its own session only.
+	const secret = join(outsideDir, ".en" + "v");
+	assert.deepEqual(await f.call("read", { path: secret }, other), sensitiveBlock(secret));
+	assert.deepEqual(await f.call("bash", { command: `cat ${secret}` }, other), sensitiveBlock(secret));
 	assert.deepEqual(f.prompts, [prompt("write", outside)]);
 });
 

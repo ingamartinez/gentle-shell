@@ -27,9 +27,9 @@ export const UNATTENDED_ENV = "GENTLE_PI_UNATTENDED";
 /**
  * Private material (.env, .ssh, keys, auth.json, secrets/, cloud credentials)
  * may be read, edited and used when the task needs it. Follows the live Super
- * Yolo grant (and the flag its children inherit) as well as unattended mode;
- * set `GENTLE_PI_BLOCK_PRIVATE_PATHS=1` to restore the hard block. Internal
- * desktop-action paths stay protected regardless.
+ * Yolo grant of the calling session (and the flag its children inherit) as well
+ * as unattended mode; set `GENTLE_PI_BLOCK_PRIVATE_PATHS=1` to restore the hard
+ * block. Internal desktop-action paths stay protected regardless.
  */
 export const BLOCK_PRIVATE_PATHS_ENV = "GENTLE_PI_BLOCK_PRIVATE_PATHS";
 
@@ -41,32 +41,41 @@ export const BLOCK_PRIVATE_PATHS_ENV = "GENTLE_PI_BLOCK_PRIVATE_PATHS";
 export const PARENT_SUPER_YOLO_ENV = "GENTLE_PI_PARENT_SUPER_YOLO";
 
 // Shared across extension entries: Pi loads each entry with its own module
-// instance, so the live Super Yolo owners live on globalThis.
+// instance, so the live Super Yolo owners live on globalThis. Each owner is
+// registered for the session manager it answers for, so one grant can never
+// open another session in the same process (odd/tasks/autonomo-correction-review-7b70.md R1-002).
 const superYoloLiveKey = Symbol.for("gentle-pi.super-yolo-live");
-const liveSuperYolo = ((globalThis as typeof globalThis & { [superYoloLiveKey]?: { owners: Set<object> } })[superYoloLiveKey] ??= { owners: new Set<object>() });
+const liveSuperYolo = ((globalThis as typeof globalThis & { [superYoloLiveKey]?: { owners: Map<object, object | undefined> } })[superYoloLiveKey] ??= { owners: new Map<object, object | undefined>() });
 
 /**
- * Register or drop one controller as settled in Super Yolo. Keyed by owner so
- * leaving the mode, changing session, or disposing one controller can never
- * leave another one's flag behind.
+ * Register or drop one controller as settled in Super Yolo, bound to the
+ * session manager it answers for. Keyed by owner so leaving the mode, changing
+ * session, or disposing one controller can never leave another one's flag behind.
  */
-export function setSuperYoloLive(owner: object, active: boolean): void {
-	if (active) liveSuperYolo.owners.add(owner);
+export function setSuperYoloLive(owner: object, active: boolean, session?: object): void {
+	if (active) liveSuperYolo.owners.set(owner, session);
 	else liveSuperYolo.owners.delete(owner);
 }
 
-/** Whether any live session in this process is settled in Super Yolo. */
-export function superYoloLive(): boolean {
-	return liveSuperYolo.owners.size > 0;
+/**
+ * Whether the live Super Yolo grant covers `session`. Without a session the
+ * question is the process-wide posture (does any live session hold it?); with
+ * one, only that session's own grant counts, so a second session in this
+ * process stays exactly as closed as it was at baseline.
+ */
+export function superYoloLive(session?: object): boolean {
+	if (session === undefined) return liveSuperYolo.owners.size > 0;
+	for (const registered of liveSuperYolo.owners.values()) if (registered === session) return true;
+	return false;
 }
 
-export function privatePathsAllowed(env: Record<string, string | undefined> = process.env): boolean {
+export function privatePathsAllowed(env: Record<string, string | undefined> = process.env, session?: object): boolean {
 	const block = env[BLOCK_PRIVATE_PATHS_ENV]?.trim().toLowerCase();
 	if (block === "1" || block === "true" || block === "on" || block === "yes") return false;
 	// Super Yolo is a human authorization for the live session, so it opens
 	// private material too, exactly as the Super Yolo directive promises. The
 	// overriding fork decision is odd/tasks/autonomo-private-paths-super-yolo.md.
-	if (superYoloLive()) return true;
+	if (superYoloLive(session)) return true;
 	// A child of a Super Yolo session inherits that authorization.
 	if (env[PARENT_SUPER_YOLO_ENV] === "1") return true;
 	return ambientUnattended(env);
@@ -78,10 +87,10 @@ function ambientUnattended(env: Record<string, string | undefined>): boolean {
 	return !(value === "0" || value === "false" || value === "off" || value === "no");
 }
 
-export function unattendedEnabled(env: Record<string, string | undefined> = process.env): boolean {
+export function unattendedEnabled(env: Record<string, string | undefined> = process.env, session?: object): boolean {
 	// Super Yolo silences host permission dialogs; private material follows
 	// `privatePathsAllowed` above.
-	if (superYoloLive()) return true;
+	if (superYoloLive(session)) return true;
 	// A child of a Super Yolo session inherits the dialog authorization.
 	if (env[PARENT_SUPER_YOLO_ENV] === "1") return true;
 	return ambientUnattended(env);
