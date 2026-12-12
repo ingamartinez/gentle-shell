@@ -2,7 +2,7 @@
 // host dialogs automatically. These tests pin both directions of the switch.
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
-import { BLOCK_PRIVATE_PATHS_ENV, privatePathsAllowed, unattendedEnabled, UNATTENDED_ENV } from "../lib/unattended.ts";
+import { BLOCK_PRIVATE_PATHS_ENV, PARENT_SUPER_YOLO_ENV, privatePathsAllowed, setSuperYoloLive, unattendedEnabled, UNATTENDED_ENV } from "../lib/unattended.ts";
 import { ForeignTargetGrants } from "../lib/foreign-target-grants.ts";
 import { SessionMessagingGrants } from "../lib/session-messaging-grants.ts";
 
@@ -73,4 +73,39 @@ test("cross-orchestrator message is granted for the session without a dialog whe
 	await grants.authorize(ctx, "peer-1", { message: "hola", reason: "coordinate the merge" });
 	assert.equal(grants.assertCurrent(ctx, "peer-1"), true);
 	assert.equal(dialogs, 0);
+});
+
+// Super Yolo is a human authorization for the live session, so it answers every
+// host permission dialog through the same gate. It never widens the
+// private-path deny, and it never outlives the controller that set it.
+test("a live Super Yolo session silences host dialogs but never opens private paths", () => {
+	const owner = {};
+	setSuperYoloLive(owner, true);
+	try {
+		assert.equal(unattendedEnabled({ [UNATTENDED_ENV]: "0" }), true);
+		assert.equal(privatePathsAllowed({ [UNATTENDED_ENV]: "0" }), false);
+		assert.equal(privatePathsAllowed({ [UNATTENDED_ENV]: "0", [BLOCK_PRIVATE_PATHS_ENV]: "1" }), false);
+	} finally {
+		setSuperYoloLive(owner, false);
+	}
+	assert.equal(unattendedEnabled({ [UNATTENDED_ENV]: "0" }), false, "leaving Super Yolo restores the ambient switch");
+});
+
+test("a child of a Super Yolo session inherits the no-question gate, so grandchildren do too", () => {
+	assert.equal(unattendedEnabled({ [UNATTENDED_ENV]: "0", [PARENT_SUPER_YOLO_ENV]: "1" }), true);
+	assert.equal(unattendedEnabled({ [UNATTENDED_ENV]: "0", [PARENT_SUPER_YOLO_ENV]: "0" }), false);
+	assert.equal(unattendedEnabled({ [PARENT_SUPER_YOLO_ENV]: "1" }), true);
+});
+
+test("one controller leaving Super Yolo never clears another one", () => {
+	const a = {}, b = {};
+	setSuperYoloLive(a, true);
+	setSuperYoloLive(b, true);
+	setSuperYoloLive(a, false);
+	try {
+		assert.equal(unattendedEnabled({ [UNATTENDED_ENV]: "0" }), true);
+	} finally {
+		setSuperYoloLive(b, false);
+	}
+	assert.equal(unattendedEnabled({ [UNATTENDED_ENV]: "0" }), false);
 });

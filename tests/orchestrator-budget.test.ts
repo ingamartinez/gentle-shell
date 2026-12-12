@@ -50,7 +50,14 @@ const FIXTURE_PATH = join(import.meta.dirname, "fixtures", "orchestrator.pre-die
 // review follow-up (2026-11-16): 9,396 B is the new pin for this candidate — the clause was
 // re-approved with the rebase in issues/348 (budget note, 2026-10-30); the previous 9,352 B cap
 // recorded above predates this candidate's clause and is superseded by this pin.
-const BUDGET_BYTES = 9396;
+// autonomo fork (unattended posture, tests only): the fork rewrote the `## Safety` section of
+// assets/orchestrator.md, replacing the ask-first clauses with the unattended posture: unattended
+// delivery (commit/push/PR without asking), no permission question for deletions the task owns,
+// work on a path outside the root proceeding by naming the absolute path, and harness maintenance
+// without a question. Those clauses carry 1,059 B of prose (Safety 1,267 -> 2,326 B; core asset
+// 9,085 -> 10,144 B), so the pin follows the fork's measured value: 10,281 B at the short assets
+// root and 10,331 B at the controlled 128-char root (the binding worst case) => 9,396 -> 10,331 B.
+const BUDGET_BYTES = 10_331;
 const MIN_CONTROLLED_LONG_ASSETS_ROOT_CHARS = 93;
 
 const LAZY_ASSET_NAMES = [
@@ -143,7 +150,7 @@ function measureOrchestratorPromptBytes(assetsDir: string): number {
 // measuring a shorter render again.
 const RDD_WORST_CASE_LINE = "Receipt-driven development: unknown (native status unavailable)";
 
-test("getOrchestratorPrompt return value stays within the canonical 9,396 B budget at a short assets root", () => {
+test("getOrchestratorPrompt return value stays within the canonical 10,331 B budget at a short assets root", () => {
 	const rendered = __testing.renderOrchestratorPrompt(representativeProductionAssetsDir);
 	assert.ok(
 		rendered.includes(RDD_WORST_CASE_LINE),
@@ -291,7 +298,16 @@ const DISPOSITION_MAP: DispositionRange[] = [
 	{ lines: [257, 260], target: "skills", label: "Intent-Driven Skill Discovery introduction" },
 	{ lines: [261, 264], target: "replaced", label: "Disk-first discovery replaced by the S7 effective session view" },
 	{ lines: [265, 276], target: "skills", label: "Intent-Driven Skill Discovery fallback and intent hints" },
-	{ lines: [278, 283], target: "core", label: "Safety" },
+	{ lines: [278, 280], target: "core", label: "Safety heading and commit line" },
+	// Autonomo fork: the fork's unattended posture replaced the ask-first Safety line with the
+	// unattended delivery and no-permission clauses above ("Do not ask permission for git
+	// operations, deletions of files the task owns, or other reversible work").
+	{
+		lines: [281, 281],
+		target: "obsolete",
+		label: "Safety ask-first line replaced by the unattended no-permission clause",
+	},
+	{ lines: [282, 283], target: "core", label: "Safety single-writer and human-control lines" },
 	{ lines: [285, 312], target: "obsolete", label: "Superseded pre-transaction review contract" },
 ];
 

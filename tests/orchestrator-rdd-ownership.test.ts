@@ -69,11 +69,12 @@ test("rendered parent prompt keeps the RDD boundary while omitting lifecycle mir
 	// exceeds. gentle-shell#1731 T10 (user decision): budget 8,192 -> 8,400 B.
 	// Verification by named risk and the writer-rule fix: 8,400 -> 9,100 B; weak-model economy: 9,100 -> 9,250 B
 	// issue #2935 (user decision): 9,250 -> 9,350 B (the canonical budget in orchestrator-budget.test.ts).
+	// autonomo (unattended fork): the rewritten ## Safety section moved the canonical budget to 10,331 B; 9,350 -> 10,331 B.
 	assert.ok(
 		rendered.includes("Receipt-driven development: unknown (native status unavailable)"),
 		"the default render must include the worst-case RDD status line",
 	);
-	assert.ok(Buffer.byteLength(rendered, "utf8") <= 9350, "the rendered parent prompt must stay within the 9,350 B core budget");
+	assert.ok(Buffer.byteLength(rendered, "utf8") <= 10331, "the rendered parent prompt must stay within the 10,331 B core budget");
 });
 
 test("static prompts retain ODD and delegated-work guidance without SDD", () => {

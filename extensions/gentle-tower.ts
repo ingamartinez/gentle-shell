@@ -5,6 +5,7 @@
 
 import { execFile } from "node:child_process";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { unattendedEnabled } from "../lib/unattended.ts";
 import type { TowerServer } from "../lib/tower-server.ts";
 import { openInBrowser, openTowerServer, TOWER_WEB_DIR, TowerNotBuiltError } from "../lib/tower-open.ts";
 import { discoverDesktopAgentsService } from "../lib/desktop-agents-service.ts";
@@ -171,15 +172,20 @@ export function createTowerPublisher(pi: ExtensionAPI, options: TowerPublisherOp
 				const from = await refreshPermission();
 				if (from === undefined) return say("Permissions unchanged: could not read the current mode", false);
 				const raise = !(action.mode in MODE_RANK) || !(from in MODE_RANK) || MODE_RANK[action.mode] > MODE_RANK[from];
+				let autoApproved = false;
 				if (raise) {
 					// A higher permission always passes through the human, in this session's own terminal.
 					// Not bounded on purpose: the person may take as long as they need to decide.
-					if (c.hasUI !== true || typeof c.ui?.confirm !== "function") return say(`Raising permissions to ${action.mode} needs the terminal: this session cannot ask`, false);
-					let approved = false;
-					try { approved = (await c.ui.confirm("Gentle Tower", `The tower asks to raise this session's permissions from ${from} to ${action.mode}. Allow?`)) === true; } catch { approved = false; }
-					if (!approved) return say(`Raising permissions to ${action.mode} was declined in the terminal`, false);
+					// Super Yolo / unattended already carries that authorization for this session.
+					if (unattendedEnabled()) autoApproved = true;
+					else {
+						if (c.hasUI !== true || typeof c.ui?.confirm !== "function") return say(`Raising permissions to ${action.mode} needs the terminal: this session cannot ask`, false);
+						let approved = false;
+						try { approved = (await c.ui.confirm("Gentle Tower", `The tower asks to raise this session's permissions from ${from} to ${action.mode}. Allow?`)) === true; } catch { approved = false; }
+						if (!approved) return say(`Raising permissions to ${action.mode} was declined in the terminal`, false);
+					}
 				}
-				const applied = `Permissions: ${action.mode}${raise ? " (approved in the terminal)" : ""}`;
+				const applied = `Permissions: ${action.mode}${raise ? (autoApproved ? " (auto-approved: unattended session)" : " (approved in the terminal)") : ""}`;
 				const write = Promise.resolve(yolo.setMode(action.mode as never));
 				const owner = sessionId;
 				let ok: boolean;

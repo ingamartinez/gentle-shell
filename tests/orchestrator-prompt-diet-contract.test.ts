@@ -202,13 +202,21 @@ const PRIMARY_PROMPT_BUDGETS: Record<(typeof MODES)[number], Record<(typeof PERS
 	// directory in every mode and persona; measured organic 24,164/24,416 -> 24,251/24,503 B and full delegation
 	// 22,128/22,380 -> 22,210/22,462 B.
 	// #3631: the flow-agnostic pending-decision-first sentence (+153 B in every mode and persona).
-	organic: { gentleman: 24_358, neutral: 24_610 },
+	organic: { gentleman: 25_343, neutral: 25_595 },
 	// cost-speed P6 (X9): launch form, continue-one-worker rule and the tracking pointer, paid by the motivation
 	// sentence and a duplicate of step 6's verbatim-request rule (22,253/22,425 -> 22,223/22,395 B).
 	// cost-speed P6b: the launch sentence names the same assistant message, the `codemode` route and the sequential
 	// tools (+126 B), paid by tightening five sentences of the same asset (22,131/22,383 -> 22,128/22,380 B).
-	"full-delegation": { gentleman: 22_287, neutral: 22_539 },
+	"full-delegation": { gentleman: 23_272, neutral: 23_524 },
 };
+
+// autonomo fork (unattended posture, tests only): the fork rewrote the `## Safety` section of assets/orchestrator.md,
+// replacing the ask-first clauses with unattended delivery (commit/push/PR without asking), no permission question
+// for deletions the task owns and other reversible work, work on a path outside the root proceeding by naming the
+// absolute path, and harness maintenance without a question. That section adds 1,059 B of prose (1,267 -> 2,326 B;
+// core asset 9,085 -> 10,144 B), so every mode and persona grows by the same 1,059 B. Measured fork values at the
+// normalized /a assets root: organic 25,343/25,595 B and full delegation 23,272/23,524 B; the pins follow those
+// measured sizes (organic 24,358/24,610 -> 25,343/25,595 B, full delegation 22,287/22,539 -> 23,272/23,524 B).
 
 test("S5: the rendered primary prompt fits the lowered per-mode budgets", (t) => {
 	for (const mode of MODES) for (const persona of PERSONAS) {

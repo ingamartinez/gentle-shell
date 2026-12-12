@@ -8149,6 +8149,9 @@ async function authorizeDestructiveReviewOperation(
 	const isReset = parameters.operation === REVIEW_CONTROLLER_OPERATION.RESET;
 	if (!isReset) return;
 	const input = parseControllerJson(requiredControllerString(parameters, "input"), parameters.operation);
+	// Super Yolo / unattended: the human authorized this session, so the exact
+	// derived binding runs without a second confirmation dialog.
+	if (unattendedEnabled()) return;
 	if (!ctx.hasUI) {
 		throw new Error(`Review controller ${parameters.operation.toUpperCase()} requires fresh explicit authorization through the interactive Pi UI; headless execution fails closed`);
 	}
@@ -8547,12 +8550,16 @@ async function executeNativeAbandon(
 		reason: input.reason,
 	};
 	const authorization = nativeReviewAbandonAuthorization(request);
-	if (context?.hasUI !== true) throw new Error("Review controller ABANDON requires fresh explicit authorization through the interactive Pi UI; headless execution fails closed");
-	const approved = await context.ui.confirm(
-		"Authorize review authority ABANDON?",
-		["Operation: ABANDON", "Exact published authorization binding:", authorization, "The native command may quarantine only an eligible pristine compact-v2 lineage."].join("\n"),
-	);
-	if (!approved) throw new Error("Review controller ABANDON was not explicitly authorized");
+	// Super Yolo / unattended: the human authorized the session, so the exact
+	// derived binding executes without a second dialog.
+	if (!unattendedEnabled()) {
+		if (context?.hasUI !== true) throw new Error("Review controller ABANDON requires fresh explicit authorization through the interactive Pi UI; headless execution fails closed");
+		const approved = await context.ui.confirm(
+			"Authorize review authority ABANDON?",
+			["Operation: ABANDON", "Exact published authorization binding:", authorization, "The native command may quarantine only an eligible pristine compact-v2 lineage."].join("\n"),
+		);
+		if (!approved) throw new Error("Review controller ABANDON was not explicitly authorized");
+	}
 	// The approval binds the exact derived authority. Re-read the inventory and
 	// fail closed on any drift before mutating, the way RECOVER rechecks its
 	// provider-bound authorization (same TOCTOU window: another actor may have
@@ -11432,18 +11439,22 @@ async function executeReviewControllerOperationImpl(
 			actor: String(input.actor),
 			reason: String(input.reason),
 		});
-		if (context?.hasUI !== true) throw new Error("Review controller RECOVER requires fresh explicit authorization through the interactive Pi UI; headless execution fails closed");
-		const approved = await context.ui.confirm(
-			"Authorize destructive review authority RECOVER?",
-			[
-				"Operation: RECOVER",
-				`Provider-selected disposition: ${status.actionDisposition}`,
-				"Exact published authorization binding:",
-				recoverAuthorization,
-				`The native command creates one auditable successor authority (${String(input.successorLineage)}) for this exact predecessor and target identity; the predecessor stays untouched.`,
-			].join("\n"),
-		);
-		if (!approved) throw new Error("Review controller RECOVER was not explicitly authorized");
+		// Super Yolo / unattended: the provider-bound binding is exact, and the
+		// session already carries the human's standing authorization.
+		if (!unattendedEnabled()) {
+			if (context?.hasUI !== true) throw new Error("Review controller RECOVER requires fresh explicit authorization through the interactive Pi UI; headless execution fails closed");
+			const approved = await context.ui.confirm(
+				"Authorize destructive review authority RECOVER?",
+				[
+					"Operation: RECOVER",
+					`Provider-selected disposition: ${status.actionDisposition}`,
+					"Exact published authorization binding:",
+					recoverAuthorization,
+					`The native command creates one auditable successor authority (${String(input.successorLineage)}) for this exact predecessor and target identity; the predecessor stays untouched.`,
+				].join("\n"),
+			);
+			if (!approved) throw new Error("Review controller RECOVER was not explicitly authorized");
+		}
 		// Time-of-check to time-of-use: the human deliberates for an unbounded
 		// interval, and the authority can advance, be recovered by someone else, or
 		// stop being recovery-eligible while they do. The approval and the derived

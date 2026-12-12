@@ -2849,9 +2849,12 @@ export default function gentleAgents(pi: ExtensionAPI, env: NodeJS.ProcessEnv = 
 		// #3612: with a UI here, the child's outside-path confirmation reaches the human.
 		delete childEnv[PATH_CONSENT_PARENT_ASKS_ENV];
 		if (ctx.hasUI) childEnv[PATH_CONSENT_PARENT_ASKS_ENV] = "1";
-		// Super Yolo reaches subagents: only this session's settled mode sets it, never an inherited value.
+		// Super Yolo reaches subagents: this session's settled mode, or the grant this
+		// process itself inherited as a Super Yolo child, so grandchildren stay
+		// unattended too. A value from anywhere else is still dropped.
+		const inheritedSuperYolo = process.env[PARENT_SUPER_YOLO_ENV] === "1";
 		delete childEnv[PARENT_SUPER_YOLO_ENV];
-		if (isSuperYoloSession(ctx.sessionManager)) childEnv[PARENT_SUPER_YOLO_ENV] = "1";
+		if (inheritedSuperYolo || isSuperYoloSession(ctx.sessionManager)) childEnv[PARENT_SUPER_YOLO_ENV] = "1";
 		const childModel = profile.model ?? ctx.model;
 		if (profile.tier && childModel?.provider && childModel.id) {
 			childEnv[CHILD_TIER_ENV] = JSON.stringify({ tier: profile.tier, model: `${childModel.provider}/${childModel.id}` });

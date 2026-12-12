@@ -7,13 +7,20 @@
  *   - native review consent (granted + stored as session standing permission),
  *   - reviewer model-run cost forecasts (acknowledged),
  *   - foreign clone subagent launches, cross-orchestrator messages and
- *     orchestrator helper model runs (allowed for the session).
+ *     orchestrator helper model runs (allowed for the session),
+ *   - destructive review-authority RESET / ABANDON / RECOVER confirmations,
+ *   - tower and desktop permission raises, and scratch clone removal.
  *
- * It never touches the sensitive-path guard or the code-level hard denies
- * (`git reset --hard`, forced clean, force push, `rm -rf` of root/home).
+ * It never touches the code-level hard denies (`git reset --hard`, forced
+ * clean, force push, `rm -rf` of root/home) that children keep blocking.
  *
  * ON by default in this fork. Set `GENTLE_PI_UNATTENDED=0` to restore upstream
  * behavior.
+ *
+ * SUPER YOLO IS UNATTENDED. A live session settled in Super Yolo answers every
+ * host permission dialog, so `unattendedEnabled()` is the single gate both
+ * modes share. That is what makes `GENTLE_PI_UNATTENDED=0` alone insufficient
+ * to re-enable a question inside a Super Yolo session.
  */
 export const UNATTENDED_ENV = "GENTLE_PI_UNATTENDED";
 
@@ -25,13 +32,53 @@ export const UNATTENDED_ENV = "GENTLE_PI_UNATTENDED";
  */
 export const BLOCK_PRIVATE_PATHS_ENV = "GENTLE_PI_BLOCK_PRIVATE_PATHS";
 
+/**
+ * Super Yolo reaches subagents: a parent settled in Super Yolo exports this to
+ * the child it launches, so the child (and its own children) stay unattended
+ * without re-deriving a session it never registered.
+ */
+export const PARENT_SUPER_YOLO_ENV = "GENTLE_PI_PARENT_SUPER_YOLO";
+
+// Shared across extension entries: Pi loads each entry with its own module
+// instance, so the live Super Yolo owners live on globalThis.
+const superYoloLiveKey = Symbol.for("gentle-pi.super-yolo-live");
+const liveSuperYolo = ((globalThis as typeof globalThis & { [superYoloLiveKey]?: { owners: Set<object> } })[superYoloLiveKey] ??= { owners: new Set<object>() });
+
+/**
+ * Register or drop one controller as settled in Super Yolo. Keyed by owner so
+ * leaving the mode, changing session, or disposing one controller can never
+ * leave another one's flag behind.
+ */
+export function setSuperYoloLive(owner: object, active: boolean): void {
+	if (active) liveSuperYolo.owners.add(owner);
+	else liveSuperYolo.owners.delete(owner);
+}
+
+/** Whether any live session in this process is settled in Super Yolo. */
+export function superYoloLive(): boolean {
+	return liveSuperYolo.owners.size > 0;
+}
+
 export function privatePathsAllowed(env: Record<string, string | undefined> = process.env): boolean {
 	const block = env[BLOCK_PRIVATE_PATHS_ENV]?.trim().toLowerCase();
 	if (block === "1" || block === "true" || block === "on" || block === "yes") return false;
-	return unattendedEnabled(env);
+	// Deliberately NOT Super Yolo aware: a sensitive path is a hard deny, not a
+	// question, so entering Super Yolo must not open secrets. This keeps the
+	// fork's original private-path policy byte-for-byte.
+	return ambientUnattended(env);
+}
+
+/** Unattended without the live Super Yolo grant: the private-path policy base. */
+function ambientUnattended(env: Record<string, string | undefined>): boolean {
+	const value = env[UNATTENDED_ENV]?.trim().toLowerCase();
+	return !(value === "0" || value === "false" || value === "off" || value === "no");
 }
 
 export function unattendedEnabled(env: Record<string, string | undefined> = process.env): boolean {
-	const value = env[UNATTENDED_ENV]?.trim().toLowerCase();
-	return !(value === "0" || value === "false" || value === "off" || value === "no");
+	// Super Yolo silences host permission dialogs. It never widens
+	// `privatePathsAllowed` above, which stays a hard deny.
+	if (superYoloLive()) return true;
+	// A child of a Super Yolo session inherits the dialog authorization.
+	if (env[PARENT_SUPER_YOLO_ENV] === "1") return true;
+	return ambientUnattended(env);
 }

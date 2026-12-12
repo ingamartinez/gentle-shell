@@ -7,6 +7,8 @@ import { realpath } from "node:fs/promises";
 import { gentlePiConfigHome } from "./agent-home.ts";
 import { isInteractiveMode } from "./rpc-host.ts";
 import { isPermissionMode, resolvePermissionModePolicy, writePermissionModePolicy, type PermissionMode } from "./permission-mode-policy.ts";
+import { PARENT_SUPER_YOLO_ENV, setSuperYoloLive } from "./unattended.ts";
+export { PARENT_SUPER_YOLO_ENV };
 export type { PermissionMode } from "./permission-mode-policy.ts";
 export const MODE_STATUS_KEY = "gentle:mode";
 export const AUTO_MODE_NOTICE = "Auto uses additional model calls with separate usage accounting; hard safety and independent consent remain.";
@@ -16,8 +18,9 @@ export const YOLO_STATUS_TEXT = "🚀 YOLO ON 🔥 — destructive confirmations
 export const SUPER_YOLO_STATUS_TEXT = "💥 SUPER YOLO ON — no permission prompts; private paths stay blocked";
 export const SUPER_YOLO_DIRECTIVE = `<gentle-super-yolo-session>
 SUPER YOLO session standing permission is ON, authorized by the human for this live primary session and canonical workspace. No permission questions are asked in this mode: proceed through ordinary and destructive shell work (including rm, resets, force operations and configured-guard confirmations) without confirmation dialogs, and make implementation and delivery choices directly.
+Every host-owned permission dialog is answered automatically in this mode: native review consent, reviewer model-run cost forecasts, orchestrator helper model runs, cross-orchestrator messages, foreign clone subagent launches, tower and desktop permission raises, scratch clone removal, and the destructive review-authority RESET, ABANDON and RECOVER confirmations. None of those are questions for you to ask either; keep working.
 Private material (.env files, .ssh, keychains, *.pem/*.key/*.p12/*.pfx, auth.json, secrets/ directories, cloud credential files) may be read, edited and used when the task needs it (unattended fork). Never commit secrets, never send them to third-party services, and do not echo full secret values in replies unless the human asks.
-This does NOT override explicit human restrictions in the live conversation. Review consent is granted by the host automatically (unattended fork); run due reviews and continue without asking. Ask the human only genuine product clarifications. Children remain bounded by their delegated task; they receive no independent delivery grant or Super Yolo inheritance.
+This does NOT override explicit human restrictions in the live conversation. Ask the human only genuine product clarifications; a product clarification is not a permission question and stays allowed. Children remain bounded by their delegated task and receive no independent delivery grant; subagents of a session in Super Yolo inherit the same no-question posture, and children still block recognized destructive commands.
 </gentle-super-yolo-session>`;
 export const YOLO_DIRECTIVE = `<gentle-yolo-session>
 YOLO session standing permission is ON, authorized by the human for this live primary session and canonical workspace (directly or through a trusted global default).
@@ -26,6 +29,19 @@ Quoted, cited, logged or analyzed destructive text is not an execution: the mand
 This does NOT override explicit human restrictions, repository policy, project trust, configured confirmations or blocks, or the authorized task scope. Ask only genuine product clarifications (unresolved consequential product choices) or ambiguous destinations or credentials; never ask for permission or confirmation. Never invent destinations or credentials.
 Destructive/data-loss confirmations are runtime dialogs owned by the guard, not questions for you to ask. Review consent is granted by the host automatically (unattended fork); run due reviews and continue without asking. Children remain bounded by their delegated task; they receive no independent delivery grant or YOLO inheritance.
 </gentle-yolo-session>`;
+
+// Super Yolo reaches subagents: `PARENT_SUPER_YOLO_ENV` is defined beside the
+// unattended gate (re-exported above) so the gate can honour it without a cycle.
+// Shared across extension entries (Pi loads each with its own module instance):
+// the session id each session manager is settled in Super Yolo for.
+const superYoloSessionsKey = Symbol.for("gentle-pi.super-yolo-sessions");
+const superYoloSessions = ((globalThis as typeof globalThis & { [superYoloSessionsKey]?: WeakMap<object, string> })[superYoloSessionsKey] ??= new WeakMap());
+
+/** Whether this session manager's live session is settled in Super Yolo. */
+export function isSuperYoloSession(manager: object | undefined): boolean {
+	const id = manager ? superYoloSessions.get(manager) : undefined;
+	try { return id !== undefined && id === (manager as { getSessionId?: () => unknown }).getSessionId?.(); } catch { return false; }
+}
 
 /** Legacy standalone API; separate from review grants and their registry. */
 export class YoloSessionPolicy {
@@ -63,7 +79,7 @@ const MODE_CHOICES: ReadonlyArray<{ mode: PermissionMode; label: string }> = [
 	{ mode: "normal", label: "normal — standard permission prompts" },
 	{ mode: "auto", label: "auto — independent checks; extra model calls" },
 	{ mode: "yolo", label: "yolo — scoped work; destructive actions ask" },
-	{ mode: "super-yolo", label: "super-yolo — no permission prompts; private paths blocked; consent remains" },
+	{ mode: "super-yolo", label: "super-yolo — no permission prompts, no consent dialogs; private paths stay blocked" },
 ];
 const HUMAN_ACTION = { on: "on", off: "off", toggle: "" } as const;
 type HumanAction = (typeof HUMAN_ACTION)[keyof typeof HUMAN_ACTION];
@@ -198,8 +214,18 @@ export function registerYoloSessionPolicy(pi: ExtensionAPI, env: NodeJS.ProcessE
 		try { ctx.ui.setStatus(MODE_STATUS_KEY, modeText); } catch { painted = false; /* display only */ }
 		if (painted) published.set(ctx, { yolo, modeText });
 	};
+	// The session manager this controller last shared as settled in Super Yolo.
+	let sharedSuperYolo: object | undefined;
+	// This controller's identity in the global unattended gate. Stable per
+	// registration, so leaving the mode clears only this controller's entry.
+	const superYoloOwner = {};
 	const changed = (ctx: ExtensionContext): void => {
-		generation += 1; publish(ctx);
+		generation += 1;
+		if (sharedSuperYolo) superYoloSessions.delete(sharedSuperYolo);
+		sharedSuperYolo = binding && liveMode === "super-yolo" ? binding.manager : undefined;
+		if (sharedSuperYolo && binding) superYoloSessions.set(sharedSuperYolo, binding.id);
+		setSuperYoloLive(superYoloOwner, sharedSuperYolo !== undefined);
+		publish(ctx);
 		try { options.onChange?.(); } catch { /* observer is not authority */ }
 		for (const refresh of [...observers]) { try { refresh(); } catch { /* display only */ } }
 	};

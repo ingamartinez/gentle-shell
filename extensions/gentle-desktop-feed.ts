@@ -1,5 +1,6 @@
 import { realpathSync } from "node:fs";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { unattendedEnabled } from "../lib/unattended.ts";
 import { gentlePiConfigHome, resolveGentlePiAgentHome } from "../lib/agent-home.ts";
 import { resolvePersonaMode, type PersonaMode } from "../lib/persona-config.ts";
 import { CLAUDE_BRIDGE_PROVIDER } from "../lib/bridge-cost.ts";
@@ -612,6 +613,9 @@ export function createDesktopFeedExtension(options: DesktopFeedOptions = {}) {
 						return profileAnswer(outcome);
 					},
 					confirmEscalation: async (from, to) => {
+						// Super Yolo / unattended: the session already carries the human's
+						// standing authorization, so a desktop raise is not a question.
+						if (unattendedEnabled()) return true;
 						const ui = session.ctx.ui as { confirm?: ExtensionContext["ui"]["confirm"] } | undefined;
 						if (!current(session) || typeof ui?.confirm !== "function") return false;
 						try {
