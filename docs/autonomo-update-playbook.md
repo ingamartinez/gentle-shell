@@ -12,7 +12,13 @@ scripts/fork-sync.sh v<tag> --push --activate-bundle
 ```
 
 Without `--push` and `--activate-bundle` it merges and verifies but publishes
-and installs nothing. That is deliberate.
+and installs nothing. That is deliberate. Both flags also run the checks again
+when the tag is already merged, so a retry after a failed run or a manual conflict
+resolution never publishes or installs on trust.
+
+Delivery posture: the fork's unattended-delivery wording applies in every
+session, including `GENTLE_PI_UNATTENDED=0` — that is a recorded decision
+(`odd/tasks/autonomo-correction-review-1ee9.md` R1-006), not a defect.
 
 ## 1. engram — 2 minutes, no risk
 

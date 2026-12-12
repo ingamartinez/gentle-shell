@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { createDesktopFeedExtension, type DesktopFeedOptions } from "../extensions/gentle-desktop-feed.ts";
+import { createDesktopFeedExtension, escalationDecision, type DesktopFeedOptions } from "../extensions/gentle-desktop-feed.ts";
 import {
 	answerKeys,
 	createDesktopActionInbox,
@@ -475,6 +475,17 @@ test("S2: an escalation without an interactive confirm is refused; one awaiting 
 	assert.deepEqual(h.result("c1").data, { mode: "auto" });
 	assert.deepEqual(h.calls, ["mode:auto"]);
 	assert.deepEqual(asks, ["normal>auto"]);
+});
+
+test("R3-005: a session that is no longer current is refused before the unattended approval", () => {
+	// The standing authorization speaks for the session that is live now: a
+	// desktop raise that reaches a replaced session is never approved.
+	assert.equal(escalationDecision({ current: false, unattended: true, canAsk: true }), "refuse");
+	assert.equal(escalationDecision({ current: false, unattended: true, canAsk: false }), "refuse");
+	assert.equal(escalationDecision({ current: false, unattended: false, canAsk: true }), "refuse");
+	assert.equal(escalationDecision({ current: true, unattended: true, canAsk: false }), "approve", "a current unattended session approves without asking");
+	assert.equal(escalationDecision({ current: true, unattended: false, canAsk: true }), "ask");
+	assert.equal(escalationDecision({ current: true, unattended: false, canAsk: false }), "refuse", "no interactive confirm refuses");
 });
 
 // ---- B2: relayed provider consent is answered in the terminal ----

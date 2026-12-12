@@ -188,6 +188,17 @@ function profileAnswer(outcome: DesktopRpcOutcome | undefined): DesktopRpcOutcom
 	return { ok: true, data: answer };
 }
 
+/**
+ * The desktop's answer to a permission raise, in order: a session that is no longer
+ * current is never approved (R3-005), an unattended session already carries the
+ * human's standing authorization, and otherwise the human answers in the session.
+ */
+export function escalationDecision(input: { current: boolean; unattended: boolean; canAsk: boolean }): "approve" | "ask" | "refuse" {
+	if (!input.current) return "refuse";
+	if (input.unattended) return "approve";
+	return input.canAsk ? "ask" : "refuse";
+}
+
 export function createDesktopFeedExtension(options: DesktopFeedOptions = {}) {
 	return (pi: ExtensionAPI): void => {
 		const env = options.env ?? process.env;
@@ -613,13 +624,17 @@ export function createDesktopFeedExtension(options: DesktopFeedOptions = {}) {
 						return profileAnswer(outcome);
 					},
 					confirmEscalation: async (from, to) => {
-						// Super Yolo / unattended: the session already carries the human's
-						// standing authorization, so a desktop raise is not a question.
-						if (unattendedEnabled(process.env, session.ctx.sessionManager)) return true;
+						// A stale session is refused before the standing authorization is read.
 						const ui = session.ctx.ui as { confirm?: ExtensionContext["ui"]["confirm"] } | undefined;
-						if (!current(session) || typeof ui?.confirm !== "function") return false;
+						const ask = ui?.confirm;
+						const decision = escalationDecision({
+							current: current(session),
+							unattended: unattendedEnabled(process.env, session.ctx.sessionManager),
+							canAsk: typeof ask === "function",
+						});
+						if (decision !== "ask") return decision === "approve";
 						try {
-							return (await ui.confirm("Raise the permission mode?", `Gentle Shell Desktop asks to switch this session from ${from ?? "normal"} to ${to}. Confirm only if you asked for it there.`, { timeout: DESKTOP_ACTION_LIMITS.confirmMs })) === true;
+							return (await ask!("Raise the permission mode?", `Gentle Shell Desktop asks to switch this session from ${from ?? "normal"} to ${to}. Confirm only if you asked for it there.`, { timeout: DESKTOP_ACTION_LIMITS.confirmMs })) === true;
 						} catch { return false; }
 					},
 				},

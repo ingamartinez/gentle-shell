@@ -73,6 +73,10 @@ Live permission is held in the extension instance, bound to the exact live Sessi
 
 Shutdown, **reload** and session replacement revoke live grants and callbacks. New primary session instances may apply a saved global YOLO default; they never restore a grant from transcript entries. An explicit Normal selection wins over that default in the current session. To keep both this session and future sessions in Normal, use `/gentle:yolo disable` and `/gentle:mode default normal`.
 
+### The fork's delivery posture is not a session mode
+
+*(Fork only.)* The unattended-delivery wording the fork adds to the primary agent (`assets/orchestrator.md`: commit, merge, rebase, non-force push, PRs and delivery without asking) describes how this fork delivers, so it applies in **every** session, including `GENTLE_PI_UNATTENDED=0`. That flag decides whether host permission dialogs are answered automatically; it does not re-enable delivery interviews. The wording stays unconditional by decision (R1-006 of `odd/tasks/autonomo-correction-review-1ee9.md`), so re-filing it as a defect is a product question, not a bug report.
+
 This is permission guidance and shell-guard defense in depth, **not a sandbox or an all-tools safety guarantee**. Detection only covers recognized command forms; scripts, custom tools and prompt injection can bypass semantic guidance. Tools and extensions retain the operating-system permissions of the process. Trusted SDK callers can invoke command handlers and supply interactive contexts; the human command path is not an OS security boundary against those callers. Use OS/container isolation and narrowly scoped credentials when you need an actual containment boundary.
 
 ## Recognized data-loss boundary

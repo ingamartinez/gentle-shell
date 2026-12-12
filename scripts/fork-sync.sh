@@ -2,7 +2,10 @@
 # Fork autonomo: merge the latest upstream release tag into `autonomo`,
 # reinstall deps, run the fork's tests + typecheck.
 #
-# Publishing and installing are explicit, never a side effect:
+# Publishing and installing are explicit, never a side effect, and neither
+# happens before this run's checks pass — including when the tag is already
+# merged (R1-002: a failed run leaves the tag an ancestor).
+#
 #   scripts/fork-sync.sh [tag] [--push] [--activate-bundle]
 #
 #   --push             push the result to origin/autonomo (default: stays local)
@@ -27,38 +30,38 @@ git fetch -q upstream --tags
 tag="${tag:-$(git tag -l 'v*' --sort=-v:refname | head -1)}"
 # The fork branch decides, not whatever the caller happens to have checked out.
 if git rev-parse -q --verify refs/heads/autonomo >/dev/null && git merge-base --is-ancestor "$tag" autonomo; then
-	# Activation packages THIS checkout, so HEAD must be the branch holding the tag
-	# (R1-003); otherwise refuse before touching the active bundle.
-	if [ "$activate" = 1 ] && [ "$(git symbolic-ref --short -q HEAD || true)" != "autonomo" ]; then
-		echo "Me niego a activar: $(pwd) no tiene la rama autonomo seleccionada (git checkout autonomo)." >&2
-		exit 1
-	fi
-	# Up to date, but make sure the package-local binary for this version exists
-	# (a missing one makes Pi warn "package-local-binary-missing" every session).
-	version="$(node -p "require('./package.json').version")"
-	if [ ! -x ".gentle-ai/v$version/gentle-ai" ]; then
-		echo "Falta el binario gentle-ai v$version; instalándolo…"
-		node scripts/install-gentle-ai.mjs
-		".gentle-ai/v$version/gentle-ai" sync --agent pi
+	# Publishing verifies, and activation packages, THIS checkout: HEAD must be the
+	# branch holding the tag (R1-003), or the request would ship another tree.
+	if [ "$activate" = 1 ] || [ "$push" = 1 ]; then
+		if [ "$(git symbolic-ref --short -q HEAD || true)" != "autonomo" ]; then
+			echo "Me niego a publicar o activar: $(pwd) no tiene la rama autonomo seleccionada (git checkout autonomo)." >&2
+			exit 1
+		fi
 	fi
 	echo "autonomo ya incluye $tag."
-	# Explicit requests are honored even when this run merged nothing.
-	if [ "$activate" = 1 ]; then scripts/activate-bundle.sh; fi
-	if [ "$push" = 1 ]; then
-		git push -q origin autonomo
-		echo "Publicado en origin. Reiniciá Pi para cargarlo."
-	else
+	# R1-002: nothing was verified on this path, and a retry after a failed run or
+	# after resolving conflicts by hand takes it. A request to publish or activate
+	# runs the checks below instead of trusting that the tag is an ancestor.
+	if [ "$activate" = 0 ] && [ "$push" = 0 ]; then
+		# Make sure the package-local binary for this version exists (a missing one
+		# makes Pi warn "package-local-binary-missing" every session).
+		version="$(node -p "require('./package.json').version")"
+		if [ ! -x ".gentle-ai/v$version/gentle-ai" ]; then
+			echo "Falta el binario gentle-ai v$version; instalándolo…"
+			node scripts/install-gentle-ai.mjs
+			".gentle-ai/v$version/gentle-ai" sync --agent pi
+		fi
 		echo "Sin publicar: --push lo publica; --activate-bundle instala el CLI."
+		exit 0
 	fi
-	exit 0
-fi
-
-echo "Mergeando $tag en autonomo…"
-git checkout -q autonomo
-if ! git merge --no-edit "$tag"; then
-	echo "Conflictos al mergear $tag. Resolvelos (o pedile al agente) y corré:"
-	echo "  git add -A && git commit --no-edit && scripts/fork-sync.sh"
-	exit 1
+else
+	echo "Mergeando $tag en autonomo…"
+	git checkout -q autonomo
+	if ! git merge --no-edit "$tag"; then
+		echo "Conflictos al mergear $tag. Resolvelos (o pedile al agente) y corré:"
+		echo "  git add -A && git commit --no-edit && scripts/fork-sync.sh"
+		exit 1
+	fi
 fi
 
 pnpm install --frozen-lockfile --ignore-scripts
