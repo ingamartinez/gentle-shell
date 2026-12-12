@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import test from "node:test";
 import { __testing } from "../extensions/gentle-ai.ts";
 
@@ -1323,8 +1323,29 @@ test("evaluateSuperYoloCommand: runs force push and destructive work, keeps only
 	}
 });
 
-// PRESERVE: the relaxation is the Super Yolo decision alone. The shared
-// classifier still blocks these commands in Normal, Auto and YOLO, however
+// R1-002 / R3-FLOOR-SPELLINGS: the floor judges the directory recursion reaches.
+test("evaluateSuperYoloCommand: the floor resolves shortcuts and every home spelling", () => {
+	const root = mkdtempSync(join(tmpdir(), "gentle-floor-"));
+	try {
+		const user = basename(homedir()), home = join(root, "home", user), cwd = join(home, "projects");
+		mkdirSync(cwd, { recursive: true });
+		symlinkSync(join(root, "home"), join(home, "up")); // a shortcut in home to home's parent
+		const options = { home, cwd }, windows = { home: `C:\\Users\\${user}` };
+		for (const command of [`rm -rf ${home}/up/${user}`, "rm -rf ../", `rm -rf ~${user}`, "rm -rf %USERPROFILE%", "rm -rf ${USERPROFILE}/."]) {
+			assert.equal(__testing.evaluateSuperYoloCommand(command, options), "block", command);
+		}
+		for (const command of ["rm -rf C:/", `rm -rf C:/Users/${user}`, `rm -rf "C:\\Users\\${user}"`, "rm -rf 'C:\\'"]) {
+			assert.equal(__testing.evaluateSuperYoloCommand(command, windows), "block", command);
+		}
+		// Normalizing and resolving must not close anything below home or a drive root.
+		assert.equal(__testing.evaluateSuperYoloCommand(`rm -rf ${home}/projects/tmp`, options), "allow");
+		assert.equal(__testing.evaluateSuperYoloCommand(`rm -rf C:/Users/${user}/projects/tmp`, windows), "allow");
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+// PRESERVE: the relaxation is the Super Yolo decision alone. The shared// classifier still blocks these commands in Normal, Auto and YOLO, however
 // permissive the configured actions are.
 test("evaluateGuardedCommand: force push, hard reset, forced clean and home removal stay blocked outside Super Yolo", () => {
 	const normal = { autonomousMode: false, guardedCommands: {} };

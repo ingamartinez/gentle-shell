@@ -2919,7 +2919,7 @@ export default function gentleAgents(pi: ExtensionAPI, env: NodeJS.ProcessEnv = 
 						return repositoryIdentity === parentRepositoryIdentity &&
 							parentSessionManager.getSessionId() === parentSessionId &&
 							parentSessionId.length > 0 &&
-							(unattendedEnabled() || hasReviewSessionPermission({
+							(unattendedEnabled(process.env, parentSessionManager) || hasReviewSessionPermission({
 								sessionManager: parentSessionManager,
 								sessionId: parentSessionId,
 								worktreeRoot: parentWorktreeRoot,

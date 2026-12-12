@@ -2966,37 +2966,59 @@ function yoloConfiguredRestriction(cwd: string, keys: readonly GuardedCommandKey
 /**
  * Super Yolo keeps exactly one refusal: removing the filesystem root or the
  * home directory itself, or asking `rm` to disable its own root protection.
- * The operand is judged after normalization, so no spelling (`~/x/..`, `/**`)
- * resolves past it. This predicate and its single call are the whole floor;
- * deleting them is the one edit that opens the mode completely.
+ * Every operand is judged after expansion, normalization and resolution of the
+ * directory it really reaches (R1-002, R3-FLOOR-SPELLINGS), so no spelling
+ * escapes. This predicate and its single call are the whole floor; deleting
+ * them is the one edit that opens the mode completely.
  */
-function isSuperYoloFloorViolation(command: string): boolean {
-	const home = homedir().replace(/\/+$/, "");
+function isSuperYoloFloorViolation(command: string, options: { cwd?: string; home?: string } = {}): boolean {
+	const home = (options.home ?? homedir()).replace(/[/\\]+$/, "");
+	const homes = [home, resolveFloorTarget(home)].map(floorSegments);
+	// `/`, `//`, `/./`, `/..`, `C:\` and `C:/` are the root; `/`-globs name everything at it.
+	const atRootOrHome = (value: string): boolean => {
+		const absolute = FLOOR_ABSOLUTE.test(value), segments = floorSegments(value);
+		if (segments.length === 0) return absolute;
+		if (absolute && segments.every((segment) => /^\*+$/.test(segment))) return true;
+		return absolute && homes.some((target) => target.length === segments.length && target.every((segment, index) => segment === segments[index]));
+	};
 	return recognizeDestructiveCommands(command).some((match) => {
 		const removal = match.recursiveRemoval;
 		if (removal === undefined) return false;
-		return removal.noPreserveRoot || removal.operands.some((operand) => isFilesystemRootOrHome(operand, home));
+		return removal.noPreserveRoot || removal.operands.some((operand) => {
+			const spelled = expandFloorSpellings(operand, home);
+			const reached = resolveFloorTarget(FLOOR_ABSOLUTE.test(spelled) ? spelled : resolve(options.cwd ?? process.cwd(), spelled));
+			return atRootOrHome(spelled) || atRootOrHome(reached);
+		});
 	});
 }
 
-/** True for `/`, root globs, `~`, `$HOME` and the home directory's own resolved path. */
-function isFilesystemRootOrHome(operand: string, home: string): boolean {
-	// Expand what the shell expands, then judge the target it hands the filesystem:
-	// `.` and `..` collapse, repeated slashes vanish, and a trailing slash is noise.
-	const expanded = operand.replaceAll("${HOME}", home).replaceAll("$HOME", home).replace(/^~(?=\/|$)/, home);
-	const absolute = expanded.startsWith("/");
+/** Absolute spellings a shell hands the filesystem: POSIX, drive-letter and UNC/device roots. */
+const FLOOR_ABSOLUTE = /^(?:\/|[a-zA-Z]:[\\/]|[\\/]{2})/;
+/** The current user's own `~name`: the only named home the floor expands. */
+const FLOOR_USER = homedir().split(/[/\\]/).filter((part) => part.length > 0).pop() ?? "";
+
+/** Lowercased path segments with a Windows drive folded away; `.` and `..` collapse. */
+function floorSegments(value: string): string[] {
 	const segments: string[] = [];
-	for (const segment of expanded.split("/")) {
-		if (segment === "" || segment === ".") continue;
-		if (segment === "..") { segments.pop(); continue; }
-		segments.push(segment);
+	for (const segment of value.replace(/^[a-zA-Z]:/, "").split(/[/\\]/)) {
+		if (segment !== "" && segment !== ".") { if (segment === "..") segments.pop(); else segments.push(segment.toLowerCase()); }
 	}
-	// `/`, `//`, `/./` and `/..` are the root itself.
-	if (segments.length === 0) return absolute;
-	// A root operand made only of `*` segments names everything at the root.
-	if (absolute && segments.every((segment) => /^\*+$/.test(segment))) return true;
-	const homeSegments = home.split("/").filter((segment) => segment !== "" && segment !== ".");
-	return absolute && segments.length === homeSegments.length && segments.every((segment, index) => segment === homeSegments[index]);
+	return segments;
+}
+
+/** The deepest existing ancestor resolved: a shortcut answers for its own target. */
+function resolveFloorTarget(path: string): string {
+	const absolute = resolve(path);
+	for (let head = absolute; ; head = dirname(head)) {
+		try { return realpathSync.native(head) + absolute.slice(head.length); } catch { /* try the parent */ }
+		if (head === dirname(head)) return path;
+	}
+}
+
+/** Every spelling a shell resolves to the same target: `~`, `~<user>`, `$HOME`, `${HOME}`, `%USERPROFILE%`. */
+function expandFloorSpellings(operand: string, home: string): string {
+	const tilde = new RegExp(`^(?:~|~${FLOOR_USER})(?=[/\\\\]|$)`);
+	return operand.replace(/^(?:\$\{?(?:HOME|USERPROFILE)\}?|%USERPROFILE%)/i, home).replace(tilde, home);
 }
 
 /**
@@ -3004,8 +3026,8 @@ function isFilesystemRootOrHome(operand: string, home: string): boolean {
  * data loss included. Only the root/home floor above still blocks; configured
  * guardrails and every other code-level deny are deliberately not consulted.
  */
-function evaluateSuperYoloCommand(command: string): GuardAction {
-	return isSuperYoloFloorViolation(command) ? GUARD_ACTION.BLOCK : GUARD_ACTION.ALLOW;
+function evaluateSuperYoloCommand(command: string, options: { cwd?: string; home?: string } = {}): GuardAction {
+	return isSuperYoloFloorViolation(command, options) ? GUARD_ACTION.BLOCK : GUARD_ACTION.ALLOW;
 }
 
 // ---------------------------------------------------------------------------
@@ -3127,7 +3149,7 @@ async function confirmCommand(
 	if (superActive) {
 		// Sensitive-path and delivered-test guards already ran before this call;
 		// here only the code-level catastrophic denies remain.
-		if (evaluateSuperYoloCommand(command) === "block") {
+		if (evaluateSuperYoloCommand(command, { cwd: ctx.cwd }) === "block") {
 			return {
 				block: true,
 				reason: "Gentle AI safety policy blocked a catastrophic destructive shell command. Ask the user for an explicit safer plan.",
@@ -10872,7 +10894,7 @@ async function executeReviewCaptureOperationImpl(
 	const hostRelaySlots = reviewHostRelaySlots([selected.input]);
 	if (hostRelaySlots.length === 1) {
 		if (parameters.correctionLines !== undefined) return captureBindingRejected("correctionLines is valid only for a correction-plan capture");
-		if (parameters.reviewerRunAcknowledged !== true && !unattendedEnabled()) {
+		if (parameters.reviewerRunAcknowledged !== true && !unattendedEnabled(process.env, sessionManager)) {
 			return {
 				tool: "gentle_review_capture",
 				status: "blocked",
@@ -10900,7 +10922,7 @@ async function executeReviewCaptureOperationImpl(
 	const hostMediatedRoleSlots = reviewHostMediatedRoleSlots([selected.input]);
 	if (hostMediatedRoleSlots.length === 1) {
 		if (parameters.correctionLines !== undefined) return captureBindingRejected("correctionLines is valid only for a correction-plan capture");
-		if (parameters.reviewerRunAcknowledged !== true && !unattendedEnabled()) {
+		if (parameters.reviewerRunAcknowledged !== true && !unattendedEnabled(process.env, sessionManager)) {
 			return { tool: "gentle_review_capture", status: "blocked", outcome: "reviewer-model-run-forecast",
     cost_forecast: { transport: "pi_host_relay", model_runs: 1, roles: [hostMediatedRoleSlots[0]!.routingKey] },
     mutation_performed: false, mutation_outcome: "none" };
@@ -11019,7 +11041,7 @@ async function executeReviewCaptureGroupOperationImpl(
 	const { cwd, implicitWorkspaceRoot, status, route, freshStatus } = preparedContext;
 	const group = selectExactReviewCaptureGroup(status, parameters.lineageId, canonicalBindings);
 	if (!isSelectedReviewCaptureGroup(group)) return group;
-	if (parameters.reviewerRunAcknowledged !== true && !unattendedEnabled()) {
+	if (parameters.reviewerRunAcknowledged !== true && !unattendedEnabled(process.env, sessionManager)) {
 		return {
 			tool: "gentle_review_capture_group",
 			status: "blocked",

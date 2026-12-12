@@ -87,7 +87,7 @@ export class HelperCostPermission {
 		this.pending = true; // Held through dialog and asynchronous public-source revalidation.
 		try {
 			let sessionChoice = false;
-			if (unattendedEnabled() && !this.scopes.has(target)) sessionChoice = true;
+			if (unattendedEnabled(process.env, binding.manager) && !this.scopes.has(target)) sessionChoice = true;
 			else if (!this.scopes.has(target)) {
 				const title = `Model-cost permission only: one direct model run via ${binding.provider}/${binding.id} (current profile may route). `
 					+ `Published target ${target}, captured at ${receipt.observedAt}; only published data/advice, NOT an owner reply. `

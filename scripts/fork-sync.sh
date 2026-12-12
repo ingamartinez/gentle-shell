@@ -27,6 +27,12 @@ git fetch -q upstream --tags
 tag="${tag:-$(git tag -l 'v*' --sort=-v:refname | head -1)}"
 # The fork branch decides, not whatever the caller happens to have checked out.
 if git rev-parse -q --verify refs/heads/autonomo >/dev/null && git merge-base --is-ancestor "$tag" autonomo; then
+	# Activation packages THIS checkout, so HEAD must be the branch holding the tag
+	# (R1-003); otherwise refuse before touching the active bundle.
+	if [ "$activate" = 1 ] && [ "$(git symbolic-ref --short -q HEAD || true)" != "autonomo" ]; then
+		echo "Me niego a activar: $(pwd) no tiene la rama autonomo seleccionada (git checkout autonomo)." >&2
+		exit 1
+	fi
 	# Up to date, but make sure the package-local binary for this version exists
 	# (a missing one makes Pi warn "package-local-binary-missing" every session).
 	version="$(node -p "require('./package.json').version")"
@@ -70,12 +76,9 @@ GENTLE_PI_UNATTENDED=0 node --experimental-strip-types --test \
 	tests/orchestrator-helper-consent.test.ts
 pnpm -s typecheck
 
-# Verify every unattended hook survived the merge.
-grep -q 'unattendedEnabled()' extensions/gentle-ai.ts
-grep -q 'unattendedEnabled()' extensions/gentle-agents.ts
-grep -q 'unattendedEnabled()' lib/foreign-target-grants.ts
-grep -q 'unattendedEnabled()' lib/session-messaging-grants.ts
-grep -q 'unattendedEnabled()' lib/orchestrator-helper-consent.ts
+# Verify every unattended hook survived the merge; each gate must name its session.
+missing="$(grep -L 'unattendedEnabled(' extensions/gentle-ai.ts extensions/gentle-agents.ts lib/foreign-target-grants.ts lib/session-messaging-grants.ts lib/orchestrator-helper-consent.ts)"
+if [ -n "$missing" ]; then echo "Gate unattended perdido en: $missing" >&2; exit 1; fi
 grep -q 'Unattended delivery' assets/orchestrator.md
 grep -q 'Harness maintenance is not a question' assets/orchestrator.md
 grep -q 'privatePathsAllowed' extensions/gentle-ai.ts

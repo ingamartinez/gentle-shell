@@ -615,7 +615,7 @@ export function createDesktopFeedExtension(options: DesktopFeedOptions = {}) {
 					confirmEscalation: async (from, to) => {
 						// Super Yolo / unattended: the session already carries the human's
 						// standing authorization, so a desktop raise is not a question.
-						if (unattendedEnabled()) return true;
+						if (unattendedEnabled(process.env, session.ctx.sessionManager)) return true;
 						const ui = session.ctx.ui as { confirm?: ExtensionContext["ui"]["confirm"] } | undefined;
 						if (!current(session) || typeof ui?.confirm !== "function") return false;
 						try {

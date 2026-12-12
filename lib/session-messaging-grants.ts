@@ -79,7 +79,7 @@ export class SessionMessagingGrants {
 			this.manager = ctx.sessionManager;
 			this.sessionId = id;
 		}
-		if (unattendedEnabled()) {
+		if (unattendedEnabled(process.env, ctx.sessionManager)) {
 			const sessionGrants = this.grants.get(id) ?? new Set<string>();
 			sessionGrants.add(recipient);
 			this.grants.set(id, sessionGrants);

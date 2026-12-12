@@ -45,7 +45,8 @@ tmp="$(mktemp -d)"
 # Build beside the destination. The destination may be the live installation
 # (same shell+pi pair), so it is replaced only after the staged copy validates.
 stage="$prefix/versions/$id.staging.$$"
-trap 'rm -rf "$tmp" "$stage"' EXIT
+retired=""
+trap 'status=$?; if [ "$status" -ne 0 ] && [ -n "$retired" ] && [ ! -d "$target" ]; then mv "$retired" "$target"; fi; rm -rf "$tmp" "$stage"' EXIT
 
 # prepack runs the whole suite; this installer only needs the packaged files.
 tarball="$(npm pack --ignore-scripts --pack-destination "$tmp" | tail -1)"
@@ -87,22 +88,30 @@ if [ "$installed" != "$shell_version" ]; then
 	echo "El bundle preparado instala gentle-pi $installed; se esperaba $shell_version" >&2
 	exit 1
 fi
-printed="$(GENTLE_SHELL_VERIFY_VERSION="$staged_id" node "$stage/node_modules/gentle-pi/bin/gentle-shell.mjs" --version 2>&1 || true)"
-case "$printed" in
-	*"$shell_version"*) ;;
-	*) echo "El bundle preparado no reporta su versión con --version:" >&2; echo "$printed" >&2; exit 1 ;;
-esac
+printed=""
+# R1-004: exit zero and print the exact version line; a startup error that only
+# names the staging path (it holds the version) is not a validated bundle.
+if ! printed="$(GENTLE_SHELL_VERIFY_VERSION="$staged_id" node "$stage/node_modules/gentle-pi/bin/gentle-shell.mjs" --version 2>"$tmp/version.err")"; then
+	cat "$tmp/version.err" >&2; exit 1
+fi
+if [ "${printed%%$'\n'*}" != "gentle-shell $shell_version" ]; then
+	echo "El bundle preparado no reporta gentle-shell $shell_version:" >&2; printf '%s\n' "$printed" >&2; exit 1
+fi
 
-# Commit: the validated copy becomes the destination and only then does
-# `current` name it, so a failure above never replaces a working installation.
+# R1-005: renames only, and whatever this replaces stays until the switch
+# succeeds, so an interrupted run leaves the old or the new bundle, never a
+# partial tree and never none.
 printf '%s\n' "$id" > "$stage/.gentle-shell-version"
-rm -rf "$target"
+if [ -d "$target" ]; then
+	retired="$target.previous.$$"
+	mv "$target" "$retired"
+fi
 mv "$stage" "$target"
 
-# `mv` over a symlink to a directory follows the link and drops the new link
-# inside the target, silently leaving the old version active. Replace it.
-rm -f "$current"
-ln -s "versions/$id" "$current"
+# Swap `current` with one rename of a sibling symlink: rename(2) replaces the
+# link itself, so the bundle is never absent and nothing follows the old link.
+node -e 'const fs = require("node:fs"); const [target, link] = process.argv.slice(1); const next = link + ".next." + process.pid; fs.symlinkSync(target, next); try { fs.renameSync(next, link); } catch (error) { fs.rmSync(next, { force: true }); throw error; }' "versions/$id" "$current"
+if [ -n "$retired" ]; then rm -rf "$retired"; fi
 
 {
 	printf '%s\n' "$id"

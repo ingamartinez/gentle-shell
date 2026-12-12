@@ -347,7 +347,7 @@ export function createSessionScratchExtension(options: SessionScratchOptions = {
 			}
 			if (removable.length > 0) {
 				// Super Yolo / unattended: recorded clones are removed without a dialog.
-				const confirmed = unattendedEnabled() ? true : await ctx.ui.confirm(
+				const confirmed = unattendedEnabled(process.env, ctx.sessionManager) ? true : await ctx.ui.confirm(
 					`Remove ${removable.length} recorded clone${removable.length === 1 ? "" : "s"}/worktree${removable.length === 1 ? "" : "s"}?`,
 					`No uncommitted changes and no unpushed commits; ignored files inside these paths are deleted too:\n${removable.map(({ artifact }) => `  ${describe(artifact)}`).join("\n")}`,
 				);

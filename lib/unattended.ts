@@ -58,13 +58,12 @@ export function setSuperYoloLive(owner: object, active: boolean, session?: objec
 }
 
 /**
- * Whether the live Super Yolo grant covers `session`. Without a session the
- * question is the process-wide posture (does any live session hold it?); with
- * one, only that session's own grant counts, so a second session in this
- * process stays exactly as closed as it was at baseline.
+ * Whether the live Super Yolo grant covers `session`. The lookup is exact
+ * identity, so no session's grant answers another session's gate; every gate
+ * passes its own session manager, so none can match a session-less
+ * registration either (odd/tasks/autonomo-correction-review-c08d.md T1).
  */
 export function superYoloLive(session?: object): boolean {
-	if (session === undefined) return liveSuperYolo.owners.size > 0;
 	for (const registered of liveSuperYolo.owners.values()) if (registered === session) return true;
 	return false;
 }

@@ -123,6 +123,25 @@ test("one controller leaving Super Yolo never clears another one", () => {
 	assert.equal(privatePathsAllowed({ [UNATTENDED_ENV]: "0" }), false);
 });
 
+// R3-SESSION-SCOPE: every gate answers for the session that called it.
+test("a grant held by another session never answers this session's gates", async () => {
+	process.env[UNATTENDED_ENV] = "0";
+	const owner = {}, session = { getSessionId: () => "caller" };
+	let dialogs = 0;
+	const ctx = { sessionManager: session, hasUI: true, ui: {
+		confirm: async () => { dialogs += 1; return false; }, select: async () => { dialogs += 1; return undefined; } } } as never;
+	const gates = () => Promise.all([
+		new ForeignTargetGrants().authorize(ctx, { root: "/tmp/other", commonDir: "/tmp/other/.git" } as never),
+		new SessionMessagingGrants().authorize(ctx, "peer-1", { message: "hola", reason: "coordinate the merge" })]);
+	setSuperYoloLive(owner, true, {});
+	await assert.rejects(gates(), /consent/);
+	assert.equal(dialogs, 2, "a foreign session's grant opens neither gate");
+	setSuperYoloLive(owner, true, session);
+	assert.equal(unattendedEnabled({ [UNATTENDED_ENV]: "0" }), false, "a session grant never answers an identity-less caller");
+	await gates();
+	assert.equal(dialogs, 2, "the calling session's own grant answers both gates");
+});
+
 // R1-002: the grant belongs to the session that holds it. A second session in the
 // same process is exactly as closed as it was at baseline, dialogs included.
 test("a live Super Yolo grant answers for its own session only", () => {

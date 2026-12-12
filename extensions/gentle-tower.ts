@@ -177,7 +177,7 @@ export function createTowerPublisher(pi: ExtensionAPI, options: TowerPublisherOp
 					// A higher permission always passes through the human, in this session's own terminal.
 					// Not bounded on purpose: the person may take as long as they need to decide.
 					// Super Yolo / unattended already carries that authorization for this session.
-					if (unattendedEnabled()) autoApproved = true;
+					if (unattendedEnabled(process.env, c.sessionManager)) autoApproved = true;
 					else {
 						if (c.hasUI !== true || typeof c.ui?.confirm !== "function") return say(`Raising permissions to ${action.mode} needs the terminal: this session cannot ask`, false);
 						let approved = false;
