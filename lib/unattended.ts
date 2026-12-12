@@ -64,6 +64,11 @@ export function setSuperYoloLive(owner: object, active: boolean, session?: objec
  * registration either (odd/tasks/autonomo-correction-review-c08d.md T1).
  */
 export function superYoloLive(session?: object): boolean {
+	// Fail closed on both sides: a registration without a session answers
+	// nothing, and a caller without a session inherits nothing. Comparing two
+	// absent identities used to match, so a session-less registration could
+	// answer an identity-less gate (odd/tasks/autonomo-correction-review-c08d.md T1).
+	if (session === undefined) return false;
 	for (const registered of liveSuperYolo.owners.values()) if (registered === session) return true;
 	return false;
 }

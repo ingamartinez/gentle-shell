@@ -79,17 +79,33 @@ test("cross-orchestrator message is granted for the session without a dialog whe
 // host permission dialog through the same gate and opens private material, as
 // the Super Yolo directive promises (odd/tasks/autonomo-private-paths-super-yolo.md).
 test("a live Super Yolo session silences host dialogs and opens private paths", () => {
-	const owner = {};
-	setSuperYoloLive(owner, true);
+	const owner = {}, manager = {};
+	setSuperYoloLive(owner, true, manager);
 	try {
-		assert.equal(unattendedEnabled({ [UNATTENDED_ENV]: "0" }), true);
-		assert.equal(privatePathsAllowed({ [UNATTENDED_ENV]: "0" }), true);
-		assert.equal(privatePathsAllowed({ [UNATTENDED_ENV]: "0", [BLOCK_PRIVATE_PATHS_ENV]: "1" }), false, "the explicit opt-out still wins");
+		assert.equal(unattendedEnabled({ [UNATTENDED_ENV]: "0" }, manager), true);
+		assert.equal(privatePathsAllowed({ [UNATTENDED_ENV]: "0" }, manager), true);
+		assert.equal(privatePathsAllowed({ [UNATTENDED_ENV]: "0", [BLOCK_PRIVATE_PATHS_ENV]: "1" }, manager), false, "the explicit opt-out still wins");
+		assert.equal(unattendedEnabled({ [UNATTENDED_ENV]: "0" }), false, "a caller without a session cannot borrow the grant");
+		assert.equal(privatePathsAllowed({ [UNATTENDED_ENV]: "0" }), false);
 	} finally {
 		setSuperYoloLive(owner, false);
 	}
-	assert.equal(unattendedEnabled({ [UNATTENDED_ENV]: "0" }), false, "leaving Super Yolo restores the ambient switch");
-	assert.equal(privatePathsAllowed({ [UNATTENDED_ENV]: "0" }), false, "and restores the ambient private-path deny");
+	assert.equal(unattendedEnabled({ [UNATTENDED_ENV]: "0" }, manager), false, "leaving Super Yolo restores the ambient switch");
+	assert.equal(privatePathsAllowed({ [UNATTENDED_ENV]: "0" }, manager), false, "and restores the ambient private-path deny");
+});
+
+// The round-2 defect: a registration with no session and a caller with no
+// session compared equal, so a session-less registration opened an
+// identity-less gate. Both sides need a real identity.
+test("a registration without a session answers no gate at all", () => {
+	const owner = {};
+	setSuperYoloLive(owner, true);
+	try {
+		assert.equal(unattendedEnabled({ [UNATTENDED_ENV]: "0" }), false);
+		assert.equal(privatePathsAllowed({ [UNATTENDED_ENV]: "0" }), false);
+	} finally {
+		setSuperYoloLive(owner, false);
+	}
 });
 
 test("a child of a Super Yolo session inherits the no-question gate, so grandchildren do too", () => {
@@ -109,18 +125,18 @@ test("a child of a Super Yolo session inherits the private-path opening for the 
 });
 
 test("one controller leaving Super Yolo never clears another one", () => {
-	const a = {}, b = {};
-	setSuperYoloLive(a, true);
-	setSuperYoloLive(b, true);
+	const a = {}, b = {}, manager = {};
+	setSuperYoloLive(a, true, manager);
+	setSuperYoloLive(b, true, manager);
 	setSuperYoloLive(a, false);
 	try {
-		assert.equal(unattendedEnabled({ [UNATTENDED_ENV]: "0" }), true);
-		assert.equal(privatePathsAllowed({ [UNATTENDED_ENV]: "0" }), true);
+		assert.equal(unattendedEnabled({ [UNATTENDED_ENV]: "0" }, manager), true);
+		assert.equal(privatePathsAllowed({ [UNATTENDED_ENV]: "0" }, manager), true);
 	} finally {
 		setSuperYoloLive(b, false);
 	}
-	assert.equal(unattendedEnabled({ [UNATTENDED_ENV]: "0" }), false);
-	assert.equal(privatePathsAllowed({ [UNATTENDED_ENV]: "0" }), false);
+	assert.equal(unattendedEnabled({ [UNATTENDED_ENV]: "0" }, manager), false);
+	assert.equal(privatePathsAllowed({ [UNATTENDED_ENV]: "0" }, manager), false);
 });
 
 // R3-SESSION-SCOPE: every gate answers for the session that called it.

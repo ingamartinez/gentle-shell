@@ -30,8 +30,10 @@ if [ ! -d "$current" ]; then
 fi
 
 # The pi version comes from the tree active right now: that is the runtime the
-# launcher will actually use, so pinning it keeps the pair consistent.
-pi_version="$(node -p "require('$current/node_modules/@earendil-works/pi-coding-agent/package.json').version")"
+# launcher will actually use, so pinning it keeps the pair consistent. The path
+# travels as an argument, never interpolated into source, so a prefix holding an
+# apostrophe cannot break the lookup.
+pi_version="$(node -e 'const base = process.argv[1]; console.log(require(base + "/node_modules/@earendil-works/pi-coding-agent/package.json").version)' "$current")"
 id="${shell_version}-${pi_version}"
 target="$prefix/versions/$id"
 
@@ -83,7 +85,7 @@ if [ "$(cat "$stage/.gentle-shell-version")" != "$staged_id" ]; then
 	echo "El bundle preparado no tiene su propio marcador de versión" >&2
 	exit 1
 fi
-installed="$(node -p "require('$stage/node_modules/gentle-pi/package.json').version" 2>/dev/null || true)"
+installed="$(node -e 'const base = process.argv[1]; console.log(require(base + "/node_modules/gentle-pi/package.json").version)' "$stage" 2>/dev/null || true)"
 if [ "$installed" != "$shell_version" ]; then
 	echo "El bundle preparado instala gentle-pi $installed; se esperaba $shell_version" >&2
 	exit 1
